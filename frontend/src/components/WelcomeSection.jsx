@@ -10,9 +10,9 @@ function WelcomeSection({ onCreateSession, joinCode, onJoinCodeChange, onJoinByC
         <div className="flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center">
-                <SparklesIcon className="w-6 h-6 text-white" />
-              </div>
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-base-100/95 p-1.5 shadow-md ring-1 ring-primary/20">
+            <img src="/logo_.png" alt="Talent IQ logo" className="h-full w-full object-contain" />
+          </div>
               <h1 className="text-5xl font-black bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent">
                 Welcome back, {user?.firstName || "there"}!
               </h1>

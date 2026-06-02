@@ -15,8 +15,8 @@ function Navbar() {
           to="/"
           className="group flex items-center gap-3 hover:scale-105 transition-transform duration-200"
         >
-          <div className="size-10 rounded-xl bg-gradient-to-r from-primary via-secondary to-accent flex items-center justify-center shadow-lg ">
-            <SparklesIcon className="size-6 text-white" />
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-base-100/95 p-1.5 shadow-md ring-1 ring-primary/20">
+            <img src="/logo_.png" alt="Talent IQ logo" className="h-full w-full object-contain" />
           </div>
 
           <div className="flex flex-col">
