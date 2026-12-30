@@ -13,6 +13,7 @@ import AiCoachPage from "./pages/AiCoachPage";
 import ResumeCheckerPage from "./pages/ResumeCheckerPage";
 import ServicesPage from "./pages/ServicesPage";
 import HelpChatWidget from "./components/HelpChatWidget";
+import MobileBottomNav from "./components/MobileBottomNav";
 import { setAuthTokenGetter, setAuthUserGetter } from "./lib/axios";
 
 function RootRoute({ isSignedIn }) {
@@ -146,6 +147,7 @@ function App() {
         />
       </Routes>
 
+      <MobileBottomNav />
       <HelpChatWidget />
       <Toaster toastOptions={{ duration: 3000 }} />
     </>

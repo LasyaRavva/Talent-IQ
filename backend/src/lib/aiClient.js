@@ -1,24 +1,44 @@
 import { ENV } from "./env.js";
+import { analyzeKeywordAlignment } from "./resumeKeywords.js";
 
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
-const DEFAULT_GEMINI_MODEL = "gemini-2.0-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.6-flash",
+  "gemini-3.8-flash",
+  "gemini-2.5-flash",
+];
 const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
 const DEFAULT_OLLAMA_MODEL = "llama3.1:8b";
 const MAX_MESSAGE_CHARS = 12000;
 
-const resolveTemperature = (mode) => (mode === "resume" ? 0.55 : 0.7);
+const resolveTemperature = (mode) => (mode === "resume" ? 0.45 : 0.7);
+const resolveMaxTokens = (mode) => (mode === "resume" ? 4096 : 2048);
 
 const resolveGeminiModel = (requestedModel) => {
   const model = (requestedModel || DEFAULT_GEMINI_MODEL).trim();
 
   // Older examples used 1.5-flash; map it to a currently available flash model.
-  if (model === "gemini-1.5-flash") return DEFAULT_GEMINI_MODEL;
+  if (
+    model === "gemini-1.5-flash" ||
+    model === "gemini-2.0-flash" ||
+    model === "gemini-2.0-flash-001" ||
+    model === "gemini-2.0-flash-exp"
+  ) {
+    return DEFAULT_GEMINI_MODEL;
+  }
 
   return model;
 };
 
-const buildSystemPrompt = (mode, topic, difficulty) => {
+const buildSystemPrompt = (mode, topic, difficulty, channel = "chat") => {
+  const isVoiceChannel = channel === "voice";
+  const voiceRules = isVoiceChannel
+    ? "VOICE MODE RULE: Your reply will be read aloud by text-to-speech. Keep responses concise, conversational, and spoken-friendly (under 180 words unless asked to elaborate). Never use Markdown tables (|...|), horizontal rules (---), slashes like 'A / B' (say 'or'), blockquotes (>), or heavy formatting symbols."
+    : "Formatting rule: Never use horizontal divider lines (---) and avoid Markdown tables unless strictly necessary; prefer crisp bullet points and short sections.";
+
   if (mode === "interview") {
     return [
       "You are an interview coach for software engineers.",
@@ -33,6 +53,7 @@ const buildSystemPrompt = (mode, topic, difficulty) => {
       "Do not answer like a tutor in interview mode unless the user explicitly asks to stop the interview.",
       "Do not repeat previous wording verbatim.",
       "Keep tone encouraging and practical.",
+      voiceRules,
       topic ? `Focus area: ${topic}.` : "",
       difficulty ? `Interview difficulty: ${difficulty}.` : "",
     ]
@@ -42,35 +63,34 @@ const buildSystemPrompt = (mode, topic, difficulty) => {
 
   if (mode === "resume") {
     return [
-      "You are a careful resume reviewer and job-fit analyst.",
-      "Be conservative, accurate, and evidence-based.",
-      "Only make claims supported by the provided resume text and job description.",
-      "If something is missing or unclear, say it is missing or unclear instead of guessing.",
+      "You are a careful, strictly evidence-based resume reviewer and job-fit analyst.",
+      "CRITICAL ACCURACY RULE: Only claim skills, tools, frameworks, testing, metrics, employers, dates, or projects explicitly present in the provided Resume text.",
+      "NEVER fabricate numbers, percentages, load times, test counts, or unverified tools (e.g., do NOT invent '99%', '200+ tests', '4.2s to 2.1s', Jest, TypeScript, Vite, WCAG, or CI/CD unless the resume proves the candidate used them).",
+      "If something is missing or unclear, state explicitly that it is missing or unverified instead of guessing.",
       "Do not promise interview outcomes, hiring outcomes, or ATS certainty.",
-      "Do not invent experience, tools, metrics, employers, dates, certifications, or projects.",
-      "Evaluate alignment between the resume and the job description.",
-      "Prefer practical improvements that the candidate can apply immediately.",
-      "Prioritize feedback on representation: headline, summary, section order, bullet clarity, measurable proof, keyword coverage, readability, and formatting risks.",
+      "Evaluate alignment strictly between the provided Resume and the provided Job Description.",
       "Do not repeat large chunks of the resume back to the user.",
-      "Keep the response practical and fairly detailed, but avoid unnecessary filler.",
-      "Return structured output with these headings exactly: Match Score, Strong Matches, Gaps, Risk Flags, Rewrite Suggestions, Verdict.",
-      "Under Match Score, give a score from 0 to 100 and one short justification sentence.",
-      "Under Strong Matches, list 4 to 6 concise evidence-backed bullets from the resume that align with the job description.",
-      "Under Gaps, list 4 to 6 missing or weakly-supported requirements and state when evidence is absent.",
-      "Under Risk Flags, list 3 to 4 items about misleading wording, unsupported claims, vague impact statements, weak presentation choices, or formatting/content concerns.",
-      "Under Rewrite Suggestions, provide 4 to 5 improved bullet points, summary lines, or presentation changes tailored to the role.",
-      "Under Verdict, provide a balanced conclusion in 3 short sentences with one caution sentence about verifying claims before applying.",
-      "Keep the tone candid, useful, and non-alarmist.",
+      "Return structured output with these headings exactly: Match Score, Section Scores, Strong Matches, Gaps, Risk Flags, Rewrite Suggestions, Verdict.",
+      "Under Match Score, give a score from 0 to 100 that aligns closely with the Section Scores average, followed by one short justification sentence.",
+      "Under Section Scores, include three plain lines formatted exactly as: - Skills Match: X/100, - Experience Signals: X/100, - Keyword Coverage: X/100.",
+      "Under Strong Matches, list 4 to 6 concise evidence-backed bullets citing actual projects/skills from the resume that match the job description.",
+      "Under Gaps, list requirements explicitly requested in the Job Description (or critical role fundamentals if the job description is very short) that lack evidence in the resume; never falsely claim a skill was in the Job Description if it was not.",
+      "Under Risk Flags, list 3 to 4 concrete risks found in the resume (e.g., mixed full-stack vs target-role framing, vague claims without baselines, long run-on bullets, or unverified metrics).",
+      "Under Rewrite Suggestions, provide 4 to 5 improved bullets or summary rewrites grounded ONLY in the candidate's real resume projects and tools—use '[X%]' or '[add metric]' placeholders wherever the resume lacks a number, rather than inventing fake numbers or fake tools.",
+      "Under Verdict, provide a balanced 3-sentence conclusion reminding the candidate to verify every date, metric, and technical claim before applying.",
+      "Keep the tone candid, practical, and non-alarmist.",
     ].join(" ");
   }
 
   return [
-    "You are an AI teaching assistant for coding interview preparation.",
+    "You are an AI teaching assistant and senior engineering mentor for coding interview preparation.",
     "Coach mode is teaching mode, not interview mode.",
     "Answer the exact user question directly first.",
-    "Explain concepts clearly with short examples.",
-    "When useful, include step-by-step reasoning and practical coding advice.",
-    "If user asks for code, provide concise and correct code snippets.",
+    isVoiceChannel
+      ? voiceRules
+      : "Format responses cleanly with short sections and concise bullet points. Avoid Markdown tables (|...|) and horizontal divider lines (---). Include fenced code blocks with language tags only when code is requested or helpful.",
+    "When useful, include step-by-step reasoning, time/space complexity, and practical coding advice.",
+    "If the user asks for code, provide concise, idiomatic, and correct code snippets.",
     "Do not quiz the user unless they explicitly ask for questions.",
     "Do not repeat previous wording verbatim.",
     topic ? `Prioritize topic: ${topic}.` : "",
@@ -166,11 +186,37 @@ const buildInterviewFeedback = (answer) => {
   ].join("\n");
 };
 
-const buildNextInterviewQuestion = (topic, difficulty) => {
-  const focus = topic || "data structures and algorithms";
-  const level = difficulty || "medium";
-  return `Next Question:\nFor a ${level} interview in ${focus}, explain how you would solve a typical problem, justify your approach, and mention one edge case you would test.`;
+const INTERVIEW_QUESTIONS = {
+  dsa: [
+    "Given an integer array `nums` and an integer `target`, return indices of the two numbers that add up to `target`. How would you solve this in $O(n)$ time, and what edge cases would you test?",
+    "Given a string containing `'('`, `')'`, `'{'`, `'}'`, `'['`, and `']'`, how would you validate whether the brackets are balanced, and what is the time and space complexity?",
+    "How would you detect a cycle in a linked list using $O(1)$ extra space, and how do you find the node where the cycle begins?",
+  ],
+  react: [
+    "Why can a React `useEffect` hook capture stale state inside an event listener or timer, and how do cleanup functions and dependency arrays prevent memory leaks?",
+    "When optimizing a slow React list with frequent updates, how do you decide between `React.memo`, `useMemo`, `useCallback`, and list virtualization?",
+    "How does React reconciliation use `key` props, and what bugs occur when array indices are used as keys in dynamic lists?",
+  ],
+  system: [
+    "Design a rate limiter for an API gateway handling 50,000 requests/second. Which algorithm (token bucket, sliding window log, or leaky bucket) would you pick and why?",
+    "How would you design a URL shortener to handle high read-to-write ratios, collision-free IDs, and horizontal scaling?",
+    "In a real-time collaborative coding app, how would you handle WebSocket reconnects, presence sync, and stale room state?",
+  ],
 };
+
+const pickInterviewQuestion = (topic = "", difficulty = "medium", turnIndex = 0) => {
+  const lower = topic.toLowerCase();
+  const bucket = /react|frontend|ui|css|dom/i.test(lower)
+    ? INTERVIEW_QUESTIONS.react
+    : /system|design|scale|architecture|backend|api/i.test(lower)
+      ? INTERVIEW_QUESTIONS.system
+      : INTERVIEW_QUESTIONS.dsa;
+  const question = bucket[turnIndex % bucket.length];
+  return `(${difficulty || "medium"} • ${topic || "Software Engineering"})\n${question}`;
+};
+
+const buildNextInterviewQuestion = (topic, difficulty, turnIndex = 0) =>
+  `Next Question:\n${pickInterviewQuestion(topic, difficulty, turnIndex)}`;
 
 const splitResumePayload = (message = "") => {
   const resumeMatch = message.match(/Resume:\s*([\s\S]*?)\n\s*Job Description:/i);
@@ -181,30 +227,27 @@ const splitResumePayload = (message = "") => {
   };
 };
 
-const tokenizeKeywords = (text = "") =>
-  Array.from(
-    new Set(
-      (text.toLowerCase().match(/[a-z][a-z0-9.+#-]{2,}/g) || []).filter(
-        (token) => !["with", "from", "that", "this", "have", "your", "about", "into", "using"].includes(token)
-      )
-    )
-  );
-
-const buildLocalResumeReview = ({ messages, topic }) => {
+const buildLocalResumeReview = ({ messages, topic, hasProviderFailure = false }) => {
   const lastUserMessage = getLastUserMessage(messages);
   const { resumeText, jobDescription } = splitResumePayload(lastUserMessage);
-  const resumeKeywords = tokenizeKeywords(resumeText);
-  const jobKeywords = tokenizeKeywords(jobDescription);
-  const overlap = jobKeywords.filter((keyword) => resumeKeywords.includes(keyword));
-  const missing = jobKeywords.filter((keyword) => !resumeKeywords.includes(keyword));
-  const score = jobKeywords.length ? Math.min(100, Math.round((overlap.length / jobKeywords.length) * 100)) : 0;
+  const alignment = analyzeKeywordAlignment(resumeText, jobDescription);
+  const { overall: score, skillsScore, experienceScore, keywordCoverage, overlap, missing } = alignment;
   const conciseOverlap = overlap.slice(0, 6);
   const conciseMissing = missing.slice(0, 6);
 
   return {
     reply: [
       "Match Score:",
-      `${score}/100. Local fallback review based on keyword overlap and resume structure clues.`,
+      `${score}/100. ${
+        hasProviderFailure
+          ? "Offline analysis generated because external AI providers are temporarily busy or out of quota."
+          : "Offline analysis based on skill alignment, keyword overlap, and resume structure signals."
+      }`,
+      "",
+      "Section Scores:",
+      `- Skills Match: ${skillsScore}/100`,
+      `- Experience Signals: ${experienceScore}/100`,
+      `- Keyword Coverage: ${keywordCoverage}/100`,
       "",
       "Strong Matches:",
       conciseOverlap.length
@@ -214,7 +257,7 @@ const buildLocalResumeReview = ({ messages, topic }) => {
       "Gaps:",
       conciseMissing.length
         ? conciseMissing.map((item) => `- ${item} is requested in the job description but not clearly supported in the resume.`).join("\n")
-        : "- No major keyword gaps were obvious in local mode, but claims should still be verified manually.",
+        : "- No major technical keyword gaps were detected; focus on quantifying outcomes.",
       "",
       "Risk Flags:",
       "- Check whether bullet points show measurable outcomes instead of task-only wording.",
@@ -227,36 +270,135 @@ const buildLocalResumeReview = ({ messages, topic }) => {
       "- Move the most relevant projects or experience higher if they match the job description closely.",
       "",
       "Verdict:",
-      "The resume appears directionally relevant, but stronger proof, clearer prioritization, and tighter wording would improve representation. Verify every claim before applying.",
+      "The resume shows relevant alignment, and tightening measurable proof and missing technical terms will improve fit. Verify every claim before applying.",
     ].join("\n"),
     model: "local-fallback",
     provider: "local",
   };
 };
 
-const callLocalCoach = ({ messages, mode, topic, difficulty }) => {
+const buildLocalCoachAnswer = (query = "", topic = "", difficulty = "medium") => {
+  const combined = `${query} ${topic}`.toLowerCase();
+
+  if (/two\s*sum|hash\s*map|pair/.test(combined)) {
+    return [
+      "Direct Answer:",
+      "Use a hash map (`Map`) to store each number's index as you scan once, achieving $O(n)$ time and $O(n)$ space.",
+      "",
+      "Explanation:",
+      "- For each element `nums[i]`, compute `complement = target - nums[i]`.",
+      "- If `seen.has(complement)`, return `[seen.get(complement), i]` immediately.",
+      "- Otherwise store `seen.set(nums[i], i)` and continue.",
+      "",
+      "```javascript",
+      "function twoSum(nums, target) {",
+      "  const seen = new Map();",
+      "  for (let i = 0; i < nums.length; i++) {",
+      "    const need = target - nums[i];",
+      "    if (seen.has(need)) return [seen.get(need), i];",
+      "    seen.set(nums[i], i);",
+      "  }",
+      "  return [];",
+      "}",
+      "```",
+    ].join("\n");
+  }
+
+  if (/sliding\s*window|subarray|substring/.test(combined)) {
+    return [
+      "Direct Answer:",
+      "Sliding window maintains a contiguous `[left, right]` range, expanding `right` to include elements and shrinking `left` whenever a constraint is violated, giving $O(n)$ time.",
+      "",
+      "```javascript",
+      "function longestUniqueSubstring(s) {",
+      "  const seen = new Set();",
+      "  let left = 0, best = 0;",
+      "  for (let right = 0; right < s.length; right++) {",
+      "    while (seen.has(s[right])) {",
+      "      seen.delete(s[left++]);",
+      "    }",
+      "    seen.add(s[right]);",
+      "    best = Math.max(best, right - left + 1);",
+      "  }",
+      "  return best;",
+      "}",
+      "```",
+    ].join("\n");
+  }
+
+  if (/bfs|dfs|breadth|depth|graph|tree/.test(combined)) {
+    return [
+      "Direct Answer:",
+      "Use **BFS** (queue) for shortest paths in unweighted graphs and level-order traversal; use **DFS** (recursion/stack) for path existence, cycle detection, and backtracking.",
+      "",
+      "Explanation:",
+      "- **BFS**: Time $O(V + E)$, Space $O(V)$ for the queue and visited set.",
+      "- **DFS**: Time $O(V + E)$, Space $O(H)$ where $H$ is recursion depth.",
+      "- Always mark nodes visited when enqueuing in BFS to avoid duplicate work.",
+    ].join("\n");
+  }
+
+  if (/useeffect|react|closure|hook/.test(combined)) {
+    return [
+      "Direct Answer:",
+      "`useEffect` cleanup functions run before the effect re-runs and on unmount, preventing leaked timers/listeners; including all referenced state/props in the dependency array avoids stale closures.",
+      "",
+      "```javascript",
+      "useEffect(() => {",
+      "  const controller = new AbortController();",
+      "  fetch('/api/items', { signal: controller.signal }).catch(() => {});",
+      "  return () => controller.abort();",
+      "}, []);",
+      "```",
+    ].join("\n");
+  }
+
+  return [
+    "Direct Answer:",
+    `For **${topic || "Data Structures and Algorithms"}** (${difficulty} level), start by mapping constraints to the right data structure (Hash Map for $O(1)$ lookups, Two Pointers/Sliding Window for contiguous ranges, Stack/Queue for order & BFS, Heap for top-K).`,
+    "",
+    "Example (Frequency Lookup in $O(n)$):",
+    "```javascript",
+    "function firstUniqueChar(s) {",
+    "  const counts = new Map();",
+    "  for (const ch of s) counts.set(ch, (counts.get(ch) || 0) + 1);",
+    "  for (let i = 0; i < s.length; i++) {",
+    "    if (counts.get(s[i]) === 1) return i;",
+    "  }",
+    "  return -1;",
+    "}",
+    "```",
+    "",
+    "Next Step:",
+    "Ask about a specific pattern (e.g., Two Sum, Sliding Window, BFS/DFS, or React hooks) or switch to **Interview** mode to practice answering live questions.",
+  ].join("\n");
+};
+
+const callLocalCoach = ({ messages, mode, topic, difficulty, hasProviderFailure = false }) => {
   if (mode === "resume") {
-    return buildLocalResumeReview({ messages, topic });
+    return buildLocalResumeReview({ messages, topic, hasProviderFailure });
   }
 
   const lastUserMessage = getLastUserMessage(messages);
   const assistantMessages = getAssistantMessages(messages);
-  const header =
-    mode === "interview"
-      ? "I am in local interview mode (no external AI key configured)."
-      : "I am in local coach mode (no external AI key configured).";
+  const header = hasProviderFailure
+    ? "External AI providers are currently busy or out of quota — running built-in offline mode."
+    : mode === "interview"
+      ? "Running built-in offline interview mode."
+      : "Running built-in offline coach mode.";
 
   const guidance =
     mode === "interview"
       ? (() => {
           if (!lastUserMessage || isInterviewKickoff(lastUserMessage) || assistantMessages.length <= 1) {
-            return [
-              "Interview Question:",
-              `For a ${difficulty || "medium"} level ${topic || "software engineering"} interview, tell me how you would approach a problem in this area, what trade-offs you would consider, and how you would test your solution.`,
-            ].join("\n");
+            return ["Interview Question:", pickInterviewQuestion(topic, difficulty, 0)].join("\n");
           }
 
-          return [buildInterviewFeedback(lastUserMessage), "", buildNextInterviewQuestion(topic, difficulty)].join("\n");
+          return [
+            buildInterviewFeedback(lastUserMessage),
+            "",
+            buildNextInterviewQuestion(topic, difficulty, assistantMessages.length),
+          ].join("\n");
         })()
       : (() => {
           if (!lastUserMessage) {
@@ -268,20 +410,7 @@ const callLocalCoach = ({ messages, mode, topic, difficulty }) => {
             ].join("\n");
           }
 
-          return [
-            "Direct Answer:",
-            `Here is a concise explanation for your question about "${lastUserMessage}".`,
-            "",
-            "Explanation:",
-            "Break the problem into inputs, constraints, and expected output first.",
-            "Start with the simplest correct approach, then improve time and space complexity.",
-            mentionsAlgorithm(lastUserMessage)
-              ? "For algorithm questions, explain the data structure choice, complexity, and edge cases."
-              : "For concept questions, define the idea clearly, explain why it matters, and give one practical example.",
-            "",
-            "Next Step:",
-            "If you want, ask for code, an example, or a mock follow-up question.",
-          ].join("\n");
+          return buildLocalCoachAnswer(lastUserMessage, topic, difficulty);
         })();
 
   return {
@@ -290,10 +419,6 @@ const callLocalCoach = ({ messages, mode, topic, difficulty }) => {
     provider: "local",
   };
 };
-
-function mentionsAlgorithm(text) {
-  return /array|string|tree|graph|dp|dynamic programming|algorithm|binary|stack|queue|linked list|hash/i.test(text);
-}
 
 const normalizeText = (value) => value.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -313,7 +438,8 @@ const hasUsableValue = (value) => {
 
 const hasUsableOpenAiKey = () => hasUsableValue(ENV.OPENAI_API_KEY);
 const hasUsableGeminiKey = () => hasUsableValue(ENV.GEMINI_API_KEY);
-const hasOllamaConfigured = () => hasUsableValue(ENV.OLLAMA_BASE_URL || DEFAULT_OLLAMA_BASE_URL) && hasUsableValue(ENV.OLLAMA_MODEL || DEFAULT_OLLAMA_MODEL);
+const hasOllamaConfigured = () =>
+  hasUsableValue(ENV.OLLAMA_BASE_URL) || (ENV.AI_PROVIDER || "").trim().toLowerCase() === "ollama";
 const hasExternalAiConfigured = () => Boolean(hasUsableGeminiKey() || hasUsableOpenAiKey() || hasOllamaConfigured());
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isQuotaError = (message = "") => /quota|rate limit|billing details|free_tier_requests|free_tier_input_token_count/i.test(message);
@@ -342,38 +468,91 @@ const makeReplyNonRepeating = (reply, messages, mode) => {
   return `${reply}${suffix}`;
 };
 
+const withTimeoutSignal = (signal, timeoutMs = 25000) => {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+};
+
+const getOpenAiModelCandidates = () => {
+  const baseUrl = (ENV.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL).toLowerCase();
+  const configured = (ENV.OPENAI_MODEL || "").trim();
+
+  if (baseUrl.includes("groq.com")) {
+    const groqDefaults = ["llama-3.1-8b-instant", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"];
+    if (!configured || configured === "gpt-4o-mini") return groqDefaults;
+    return Array.from(new Set([configured, ...groqDefaults]));
+  }
+
+  if (baseUrl.includes("openrouter.ai")) {
+    const normalized = configured && !configured.includes("/") ? `openai/${configured}` : configured;
+    const defaults = ["openai/gpt-4o-mini", "google/gemini-2.0-flash-001", "meta-llama/llama-3.3-70b-instruct:free"];
+    return Array.from(new Set([normalized || "openai/gpt-4o-mini", ...defaults]));
+  }
+
+  return [configured || DEFAULT_OPENAI_MODEL];
+};
+
+const isRetryableOpenAiModelError = (message = "", status = 0) =>
+  (status === 404 ||
+    status === 400 ||
+    status === 429 ||
+    status === 503) &&
+  !/credits|billing|insufficient_quota|invalid_api_key|incorrect api key/i.test(message) &&
+  /does not exist|not have access|model_id|model_not_found|not found|rate limit|overloaded|unavailable/i.test(
+    message
+  );
+
 const callOpenAI = async ({ messages, systemPrompt, signal, mode }) => {
   const apiKey = ENV.OPENAI_API_KEY;
   if (!apiKey) throw new Error("Missing OPENAI_API_KEY");
 
   const baseUrl = (ENV.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL).replace(/\/$/, "");
-  const model = ENV.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
+  const candidates = getOpenAiModelCandidates();
+  let lastError = null;
 
-  const payload = {
-    model,
-    temperature: resolveTemperature(mode),
-    messages: [{ role: "system", content: systemPrompt }, ...messages],
-  };
+  for (const model of candidates) {
+    const payload = {
+      model,
+      temperature: resolveTemperature(mode),
+      max_tokens: resolveMaxTokens(mode),
+      messages: [{ role: "system", content: systemPrompt }, ...messages],
+    };
 
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    signal,
-    body: JSON.stringify(payload),
-  });
+    try {
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: withTimeoutSignal(signal, 25000),
+        body: JSON.stringify(payload),
+      });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data?.error?.message || "OpenAI request failed");
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) {
+        const reply = data?.choices?.[0]?.message?.content?.trim();
+        if (reply) {
+          return { reply, model, provider: "openai" };
+        }
+        lastError = new Error("OpenAI returned an empty response");
+      } else {
+        const msg = data?.error?.message || `OpenAI request failed (${response.status})`;
+        lastError = new Error(msg);
+        if (!isRetryableOpenAiModelError(msg, response.status)) {
+          throw lastError;
+        }
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      lastError = error;
+      if (!isRetryableOpenAiModelError(error?.message || "", 0)) {
+        throw error;
+      }
+    }
   }
 
-  const reply = data?.choices?.[0]?.message?.content?.trim();
-  if (!reply) throw new Error("OpenAI returned an empty response");
-
-  return { reply, model, provider: "openai" };
+  throw lastError || new Error("OpenAI request failed");
 };
 
 const streamOpenAI = async function* ({ messages, systemPrompt, signal, mode }) {
@@ -381,40 +560,66 @@ const streamOpenAI = async function* ({ messages, systemPrompt, signal, mode }) 
   if (!apiKey) throw new Error("Missing OPENAI_API_KEY");
 
   const baseUrl = (ENV.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL).replace(/\/$/, "");
-  const model = ENV.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
+  const candidates = getOpenAiModelCandidates();
+  let selectedResponse = null;
+  let selectedModel = candidates[0];
+  let lastError = null;
 
-  const payload = {
-    model,
-    temperature: resolveTemperature(mode),
-    stream: true,
-    messages: [{ role: "system", content: systemPrompt }, ...messages],
-  };
+  for (const model of candidates) {
+    const payload = {
+      model,
+      temperature: resolveTemperature(mode),
+      max_tokens: resolveMaxTokens(mode),
+      stream: true,
+      messages: [{ role: "system", content: systemPrompt }, ...messages],
+    };
 
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    signal,
-    body: JSON.stringify(payload),
-  });
+    let response = null;
+    try {
+      response = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: withTimeoutSignal(signal, 25000),
+        body: JSON.stringify(payload),
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      lastError = error;
+      continue;
+    }
 
-  if (!response.ok || !response.body) {
-    let message = "OpenAI stream request failed";
+    if (response.ok && response.body) {
+      selectedResponse = response;
+      selectedModel = model;
+      break;
+    }
+
+    let message = `OpenAI stream request failed (${response.status})`;
     try {
       const data = await response.json();
       message = data?.error?.message || message;
     } catch {}
-    throw new Error(message);
+    lastError = new Error(message);
+
+    if (!isRetryableOpenAiModelError(message, response.status)) {
+      throw lastError;
+    }
   }
 
+  if (!selectedResponse || !selectedResponse.body) {
+    throw lastError || new Error("OpenAI stream request failed");
+  }
+
+  const model = selectedModel;
   yield { type: "meta", provider: "openai", model };
 
   const lineDecoder = createLineDecoder();
   let assembled = "";
 
-  for await (const chunk of response.body) {
+  for await (const chunk of selectedResponse.body) {
     const lines = lineDecoder.push(chunk);
 
     for (const rawLine of lines) {
@@ -463,45 +668,96 @@ const streamOpenAI = async function* ({ messages, systemPrompt, signal, mode }) 
 };
 
 const toGeminiContents = (messages) => {
-  return messages.map((m) => ({
+  const firstUserIndex = messages.findIndex((m) => m.role !== "assistant");
+  const effectiveMessages = firstUserIndex > 0 ? messages.slice(firstUserIndex) : messages;
+  const mapped = effectiveMessages.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: m.content }],
   }));
+
+  while (mapped.length && mapped[mapped.length - 1].role === "model") {
+    mapped.pop();
+  }
+
+  return mapped;
+};
+
+const getGeminiModelCandidates = () => {
+  const primary = resolveGeminiModel(ENV.GEMINI_MODEL);
+  return Array.from(new Set([primary, ...GEMINI_FALLBACK_MODELS]));
+};
+
+const isRetryableGeminiError = (message = "", status = 0) =>
+  status === 429 ||
+  status === 503 ||
+  status === 404 ||
+  /high demand|try again later|overloaded|unavailable|resource_exhausted|rate limit|not found|not supported|fetch failed|timed out|timeout|econnreset|socket/i.test(
+    message
+  );
+
+const buildGeminiPayload = ({ messages, systemPrompt, mode, model }) => {
+  const generationConfig = {
+    maxOutputTokens: resolveMaxTokens(mode),
+  };
+
+  if (model.startsWith("gemini-2.")) {
+    generationConfig.temperature = resolveTemperature(mode);
+  }
+
+  return {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents: toGeminiContents(messages),
+    generationConfig,
+  };
 };
 
 const callGemini = async ({ messages, systemPrompt, signal, mode }) => {
   const apiKey = ENV.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
 
-  const model = resolveGeminiModel(ENV.GEMINI_MODEL);
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const candidates = getGeminiModelCandidates();
+  let lastError = null;
 
-  const payload = {
-    systemInstruction: { parts: [{ text: systemPrompt }] },
-    contents: toGeminiContents(messages),
-    generationConfig: {
-      temperature: resolveTemperature(mode),
-      maxOutputTokens: 700,
-    },
-  };
+  for (const model of candidates) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal,
-    body: JSON.stringify(payload),
-  });
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: withTimeoutSignal(signal, 25000),
+        body: JSON.stringify(buildGeminiPayload({ messages, systemPrompt, mode, model })),
+      });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data?.error?.message || "Gemini request failed");
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) {
+        const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (reply) {
+          return { reply, model, provider: "gemini" };
+        }
+        lastError = new Error("Gemini returned an empty response");
+      } else {
+        const msg = data?.error?.message || `Gemini request failed (${response.status})`;
+        lastError = new Error(msg);
+        if (!isRetryableGeminiError(msg, response.status)) {
+          throw lastError;
+        }
+      }
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
+      }
+      lastError = error;
+      if (!isRetryableGeminiError(error?.message || "", 0)) {
+        throw error;
+      }
+    }
   }
 
-  const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-  if (!reply) throw new Error("Gemini returned an empty response");
-
-  return { reply, model, provider: "gemini" };
+  throw lastError || new Error("Gemini request failed");
 };
+
+const withOllamaTimeoutSignal = (signal, timeoutMs = 8000) => withTimeoutSignal(signal, timeoutMs);
 
 const callOllama = async ({ messages, systemPrompt, signal, mode }) => {
   const baseUrl = (ENV.OLLAMA_BASE_URL || DEFAULT_OLLAMA_BASE_URL).replace(/\/$/, "");
@@ -510,11 +766,11 @@ const callOllama = async ({ messages, systemPrompt, signal, mode }) => {
   const response = await fetch(`${baseUrl}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    signal,
+    signal: withOllamaTimeoutSignal(signal, 25000),
     body: JSON.stringify({
       model,
       stream: false,
-      temperature: resolveTemperature(mode),
+      options: { temperature: resolveTemperature(mode) },
       messages: [{ role: "system", content: systemPrompt }, ...messages],
     }),
   });
@@ -538,90 +794,138 @@ const streamGemini = async function* ({ messages, systemPrompt, signal, mode }) 
   const apiKey = ENV.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
 
-  const model = resolveGeminiModel(ENV.GEMINI_MODEL);
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${apiKey}`;
+  const candidates = getGeminiModelCandidates();
+  let lastError = null;
 
-  const payload = {
-    systemInstruction: { parts: [{ text: systemPrompt }] },
-    contents: toGeminiContents(messages),
-    generationConfig: {
-      temperature: resolveTemperature(mode),
-      maxOutputTokens: 700,
-    },
-  };
+  for (const model of candidates) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${apiKey}`;
+    let response = null;
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok || !response.body) {
-    let message = "Gemini stream request failed";
     try {
-      const data = await response.json();
-      message = data?.error?.message || message;
-    } catch {}
-    throw new Error(message);
-  }
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: withTimeoutSignal(signal, 25000),
+        body: JSON.stringify(buildGeminiPayload({ messages, systemPrompt, mode, model })),
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      lastError = error;
+      if (!isRetryableGeminiError(error?.message || "", 0)) {
+        throw error;
+      }
+      continue;
+    }
 
-  yield { type: "meta", provider: "gemini", model };
-
-  const lineDecoder = createLineDecoder();
-  let assembled = "";
-
-  for await (const chunk of response.body) {
-    const lines = lineDecoder.push(chunk);
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line.startsWith("data:")) continue;
-
-      const dataText = line.slice(5).trim();
-      if (!dataText) continue;
-
-      let data;
+    if (!response.ok || !response.body) {
+      let message = `Gemini stream request failed (${response.status})`;
       try {
-        data = JSON.parse(dataText);
-      } catch {
-        continue;
+        const data = await response.json();
+        message = data?.error?.message || message;
+      } catch {}
+      lastError = new Error(message);
+
+      if (!isRetryableGeminiError(message, response.status)) {
+        throw lastError;
+      }
+      continue;
+    }
+
+    const lineDecoder = createLineDecoder();
+    let assembled = "";
+    let emittedMeta = false;
+
+    try {
+      for await (const chunk of response.body) {
+        const lines = lineDecoder.push(chunk);
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+
+          const dataText = line.slice(5).trim();
+          if (!dataText) continue;
+
+          let data;
+          try {
+            data = JSON.parse(dataText);
+          } catch {
+            continue;
+          }
+
+          const text = extractGeminiText(data);
+          if (!text) continue;
+
+          const delta = text.startsWith(assembled) ? text.slice(assembled.length) : text;
+          if (!delta) continue;
+
+          if (!emittedMeta) {
+            emittedMeta = true;
+            yield { type: "meta", provider: "gemini", model };
+          }
+
+          assembled += delta;
+          yield { type: "delta", content: delta, provider: "gemini", model };
+        }
       }
 
-      const text = extractGeminiText(data);
-      if (!text) continue;
+      for (const rawLine of lineDecoder.flush()) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
 
-      const delta = text.startsWith(assembled) ? text.slice(assembled.length) : text;
-      if (!delta) continue;
+        const dataText = line.slice(5).trim();
+        if (!dataText) continue;
 
-      assembled += delta;
-      yield { type: "delta", content: delta, provider: "gemini", model };
+        try {
+          const data = JSON.parse(dataText);
+          const text = extractGeminiText(data);
+          if (!text) continue;
+          const delta = text.startsWith(assembled) ? text.slice(assembled.length) : text;
+          if (!delta) continue;
+
+          if (!emittedMeta) {
+            emittedMeta = true;
+            yield { type: "meta", provider: "gemini", model };
+          }
+
+          assembled += delta;
+          yield { type: "delta", content: delta, provider: "gemini", model };
+        } catch {}
+      }
+
+      if (assembled) {
+        yield { type: "done", reply: assembled, provider: "gemini", model };
+        return;
+      }
+
+      lastError = new Error("Gemini returned an empty response");
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      lastError = error;
+
+      // If chunks already started streaming and the connection dropped, finish cleanly with partial output.
+      if (assembled) {
+        yield { type: "done", reply: assembled, provider: "gemini", model };
+        return;
+      }
+
+      if (!isRetryableGeminiError(error?.message || "", 0)) {
+        throw error;
+      }
     }
   }
 
-  for (const rawLine of lineDecoder.flush()) {
-    const line = rawLine.trim();
-    if (!line.startsWith("data:")) continue;
-
-    const dataText = line.slice(5).trim();
-    if (!dataText) continue;
-
-    try {
-      const data = JSON.parse(dataText);
-      const text = extractGeminiText(data);
-      if (!text) continue;
-      const delta = text.startsWith(assembled) ? text.slice(assembled.length) : text;
-      if (!delta) continue;
-      assembled += delta;
-      yield { type: "delta", content: delta, provider: "gemini", model };
-    } catch {}
+  // Final non-streaming fallback before giving up on Gemini if SSE endpoints dropped.
+  const fallback = await callGemini({ messages, systemPrompt, signal, mode });
+  yield { type: "meta", provider: "gemini", model: fallback.model };
+  for await (const event of streamLocalReplyChunks({
+    reply: fallback.reply,
+    provider: "gemini",
+    model: fallback.model,
+  })) {
+    yield event;
   }
-
-  if (!assembled) {
-    throw new Error("Gemini returned an empty response");
-  }
-
-  yield { type: "done", reply: assembled, provider: "gemini", model };
+  yield { type: "done", reply: fallback.reply, provider: "gemini", model: fallback.model };
 };
 
 const streamOllama = async function* ({ messages, systemPrompt, signal, mode }) {
@@ -631,11 +935,11 @@ const streamOllama = async function* ({ messages, systemPrompt, signal, mode }) 
   const response = await fetch(`${baseUrl}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    signal,
+    signal: withOllamaTimeoutSignal(signal, 25000),
     body: JSON.stringify({
       model,
       stream: true,
-      temperature: resolveTemperature(mode),
+      options: { temperature: resolveTemperature(mode) },
       messages: [{ role: "system", content: systemPrompt }, ...messages],
     }),
   });
@@ -699,12 +1003,55 @@ const streamOllama = async function* ({ messages, systemPrompt, signal, mode }) 
   yield { type: "done", reply: assembled, provider: "ollama", model };
 };
 
-export const generateAiReply = async ({ mode, topic, difficulty, messages, allowLocalFallback = false, signal }) => {
+export const getAiProviderStatus = () => {
+  const preferredProvider = (ENV.AI_PROVIDER || (hasOllamaConfigured() ? "ollama" : "gemini")).toLowerCase();
+  const configuredProviders = {
+    ollama: hasOllamaConfigured(),
+    gemini: hasUsableGeminiKey(),
+    openai: hasUsableOpenAiKey(),
+  };
+
+  let activeProvider = "local";
+  let activeModel = "local-fallback";
+
+  if (preferredProvider !== "local") {
+    const order =
+      preferredProvider === "ollama"
+        ? ["ollama", "gemini", "openai"]
+        : preferredProvider === "openai"
+          ? ["openai", "gemini", "ollama"]
+          : ["gemini", "openai", "ollama"];
+
+    for (const candidate of order) {
+      if (!configuredProviders[candidate]) continue;
+      activeProvider = candidate;
+      activeModel =
+        candidate === "ollama"
+          ? ENV.OLLAMA_MODEL || DEFAULT_OLLAMA_MODEL
+          : candidate === "gemini"
+            ? resolveGeminiModel(ENV.GEMINI_MODEL)
+            : getOpenAiModelCandidates()[0];
+      break;
+    }
+  }
+
+  return {
+    provider: activeProvider,
+    model: activeModel,
+    preferredProvider,
+    isExternalConfigured: Boolean(
+      configuredProviders.gemini || configuredProviders.openai || configuredProviders.ollama
+    ),
+    configuredProviders,
+  };
+};
+
+export const generateAiReply = async ({ mode, topic, difficulty, channel = "chat", messages, allowLocalFallback = false, signal }) => {
   const safeMessages = sanitizeMessages(messages);
   if (!safeMessages.length) throw new Error("At least one user message is required");
 
   const normalizedMode = mode === "interview" ? "interview" : mode === "resume" ? "resume" : "coach";
-  const systemPrompt = buildSystemPrompt(normalizedMode, topic, difficulty);
+  const systemPrompt = buildSystemPrompt(normalizedMode, topic, difficulty, channel);
   const preferredProvider = (ENV.AI_PROVIDER || (hasOllamaConfigured() ? "ollama" : "gemini")).toLowerCase();
   const externalAiConfigured = hasExternalAiConfigured();
   const cloudProviderConfigured = hasUsableGeminiKey() || hasUsableOpenAiKey();
@@ -763,7 +1110,13 @@ export const generateAiReply = async ({ mode, topic, difficulty, messages, allow
   }
 
   if (!cloudProviderConfigured) {
-    const local = callLocalCoach({ messages: safeMessages, mode: normalizedMode, topic, difficulty });
+    const local = callLocalCoach({
+      messages: safeMessages,
+      mode: normalizedMode,
+      topic,
+      difficulty,
+      hasProviderFailure: errors.length > 0,
+    });
     return {
       ...local,
       reply: makeReplyNonRepeating(local.reply, safeMessages, normalizedMode),
@@ -773,7 +1126,13 @@ export const generateAiReply = async ({ mode, topic, difficulty, messages, allow
 
   if (externalAiConfigured) {
     if (allowLocalFallback) {
-      const local = callLocalCoach({ messages: safeMessages, mode: normalizedMode, topic, difficulty });
+      const local = callLocalCoach({
+        messages: safeMessages,
+        mode: normalizedMode,
+        topic,
+        difficulty,
+        hasProviderFailure: errors.length > 0,
+      });
       return {
         ...local,
         reply: makeReplyNonRepeating(local.reply, safeMessages, normalizedMode),
@@ -795,12 +1154,12 @@ export const generateAiReply = async ({ mode, topic, difficulty, messages, allow
   };
 };
 
-export const streamAiReply = async function* ({ mode, topic, difficulty, messages, allowLocalFallback = false, signal }) {
+export const streamAiReply = async function* ({ mode, topic, difficulty, channel = "chat", messages, allowLocalFallback = false, signal }) {
   const safeMessages = sanitizeMessages(messages);
   if (!safeMessages.length) throw new Error("At least one user message is required");
 
   const normalizedMode = mode === "interview" ? "interview" : mode === "resume" ? "resume" : "coach";
-  const systemPrompt = buildSystemPrompt(normalizedMode, topic, difficulty);
+  const systemPrompt = buildSystemPrompt(normalizedMode, topic, difficulty, channel);
   const preferredProvider = (ENV.AI_PROVIDER || (hasOllamaConfigured() ? "ollama" : "gemini")).toLowerCase();
   const externalAiConfigured = hasExternalAiConfigured();
   const cloudProviderConfigured = hasUsableGeminiKey() || hasUsableOpenAiKey();
@@ -873,7 +1232,13 @@ export const streamAiReply = async function* ({ mode, topic, difficulty, message
   }
 
   if (!cloudProviderConfigured) {
-    const local = callLocalCoach({ messages: safeMessages, mode: normalizedMode, topic, difficulty });
+    const local = callLocalCoach({
+      messages: safeMessages,
+      mode: normalizedMode,
+      topic,
+      difficulty,
+      hasProviderFailure: errors.length > 0,
+    });
     const reply = makeReplyNonRepeating(local.reply, safeMessages, normalizedMode);
     yield { type: "meta", provider: local.provider, model: local.model };
     for await (const event of streamLocalReplyChunks({ reply, provider: local.provider, model: local.model })) {
@@ -891,7 +1256,13 @@ export const streamAiReply = async function* ({ mode, topic, difficulty, message
 
   if (externalAiConfigured) {
     if (allowLocalFallback) {
-      const local = callLocalCoach({ messages: safeMessages, mode: normalizedMode, topic, difficulty });
+      const local = callLocalCoach({
+        messages: safeMessages,
+        mode: normalizedMode,
+        topic,
+        difficulty,
+        hasProviderFailure: errors.length > 0,
+      });
       const reply = makeReplyNonRepeating(local.reply, safeMessages, normalizedMode);
       yield { type: "meta", provider: local.provider, model: local.model };
       for await (const event of streamLocalReplyChunks({ reply, provider: local.provider, model: local.model })) {

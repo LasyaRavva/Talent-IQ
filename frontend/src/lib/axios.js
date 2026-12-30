@@ -1,12 +1,19 @@
 import axios from "axios";
 
-const normalizeBaseUrl = (value) => {
+export const normalizeBaseUrl = (value) => {
   if (!value) return "";
 
   const trimmedValue = value.trim().replace(/\/+$/, "");
   if (!trimmedValue) return "";
 
   return trimmedValue.endsWith("/api") ? trimmedValue.slice(0, -4) : trimmedValue;
+};
+
+export const buildApiUrl = (path) => {
+  const explicitBase = normalizeBaseUrl(import.meta.env.VITE_API_URL);
+  const originBase = typeof window !== "undefined" ? window.location.origin : "";
+  const base = explicitBase || originBase;
+  return `${base}${path}`;
 };
 
 const axiosInstance = axios.create({
@@ -47,7 +54,10 @@ export const getAuthRequestHeaders = async () => {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  if (authUser?.id) {
+  const allowDevBypassHeaders =
+    import.meta.env.DEV && import.meta.env.VITE_ALLOW_DEV_AUTH_BYPASS === "true";
+
+  if (allowDevBypassHeaders && authUser?.id) {
     headers["X-Dev-Clerk-User-Id"] = authUser.id;
     headers["X-Dev-User-Name"] =
       authUser.fullName ||

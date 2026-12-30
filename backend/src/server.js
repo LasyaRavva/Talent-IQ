@@ -26,7 +26,7 @@ const devOriginRegex = /^http:\/\/localhost:\d+$/;
 const allowedOrigins = [ENV.CLIENT_URL, "http://localhost:5173", "http://localhost:5174"];
 
 // middleware
-app.use(express.json({ limit: "50mb" }));
+app.use(express.json({ limit: "10mb" }));
 // credentials:true meaning?? => server allows a browser to include cookies on request
 app.use(
   cors({
@@ -79,6 +79,24 @@ if (hasFrontendBuild) {
     res.sendFile(frontendIndexPath);
   });
 }
+
+app.use((req, res) => {
+  res.status(404).json({ message: "Route not found" });
+});
+
+app.use((error, req, res, next) => {
+  if (error?.message === "Not allowed by CORS") {
+    return res.status(403).json({ message: "Origin not allowed by CORS" });
+  }
+  if (error?.type === "entity.too.large") {
+    return res.status(413).json({ message: "Request payload too large" });
+  }
+  if (error instanceof SyntaxError && "body" in error) {
+    return res.status(400).json({ message: "Invalid JSON payload" });
+  }
+  console.error("Unhandled server error:", error);
+  return res.status(500).json({ message: "Internal Server Error" });
+});
 
 const startServer = async () => {
   try {

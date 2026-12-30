@@ -24,37 +24,52 @@ const findSessionByIdOrInviteCode = async (idOrCode) => {
   return Session.findOne(query);
 };
 
+const ALLOWED_DIFFICULTIES = new Set(["easy", "medium", "hard"]);
+const SAFE_CALL_ID_REGEX = /^session_[a-zA-Z0-9_-]{6,64}$/;
+const PUBLIC_USER_FIELDS = "name profileImage clerkId";
+
 export async function createSession(req, res) {
+  let createdSessionId = null;
+
   try {
     const { problem, difficulty, maxMembers, callId: requestedCallId } = req.body;
     const userId = req.user._id;
     const clerkId = req.user.clerkId;
     const parsedMaxMembers = Number(maxMembers || 5);
+    const normalizedProblem = typeof problem === "string" ? problem.trim() : "";
+    const normalizedDifficulty = typeof difficulty === "string" ? difficulty.trim().toLowerCase() : "";
 
-    if (!problem || !difficulty) {
+    if (!normalizedProblem || !normalizedDifficulty) {
       return res.status(400).json({ message: "Problem and difficulty are required" });
+    }
+
+    if (!ALLOWED_DIFFICULTIES.has(normalizedDifficulty)) {
+      return res.status(400).json({ message: "Difficulty must be easy, medium, or hard" });
     }
 
     if (Number.isNaN(parsedMaxMembers) || parsedMaxMembers < 2 || parsedMaxMembers > 5) {
       return res.status(400).json({ message: "maxMembers must be between 2 and 5" });
     }
 
-    // generate a unique call id for stream video
-    const callId =
-      typeof requestedCallId === "string" && requestedCallId.trim()
-        ? requestedCallId.trim()
-        : `session_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+    // generate a unique call id for stream video (accept client hint only if valid and unused)
+    let callId = `session_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+    if (typeof requestedCallId === "string" && SAFE_CALL_ID_REGEX.test(requestedCallId.trim())) {
+      const candidateCallId = requestedCallId.trim();
+      const exists = await Session.exists({ callId: candidateCallId });
+      if (!exists) {
+        callId = candidateCallId;
+      }
+    }
 
     let inviteCode = createInviteCode();
-    // Very low collision probability, but keep this deterministic and safe.
     while (await Session.exists({ inviteCode })) {
       inviteCode = createInviteCode();
     }
 
     // create session in db
     const session = await Session.create({
-      problem,
-      difficulty,
+      problem: normalizedProblem,
+      difficulty: normalizedDifficulty,
       host: userId,
       callId,
       inviteCode,
@@ -62,6 +77,7 @@ export async function createSession(req, res) {
       sessionType: "cowork",
       participants: [],
     });
+    createdSessionId = session._id;
 
     await ensureStreamUser({
       id: clerkId,
@@ -73,13 +89,17 @@ export async function createSession(req, res) {
     await streamClient.video.call("default", callId).getOrCreate({
       data: {
         created_by_id: clerkId,
-        custom: { problem, difficulty, sessionId: session._id.toString() },
+        custom: {
+          problem: normalizedProblem,
+          difficulty: normalizedDifficulty,
+          sessionId: session._id.toString(),
+        },
       },
     });
 
     // chat messaging
     const channel = chatClient.channel("messaging", callId, {
-      name: `${problem} Session`,
+      name: `${normalizedProblem} Session`,
       created_by_id: clerkId,
       members: [clerkId],
     });
@@ -99,6 +119,12 @@ export async function createSession(req, res) {
       id: sessionId,
     });
   } catch (error) {
+    if (createdSessionId) {
+      await Session.findByIdAndDelete(createdSessionId).catch((cleanupErr) =>
+        console.warn("Failed to rollback orphaned session:", cleanupErr?.message || cleanupErr)
+      );
+    }
+
     console.log("Error in createSession controller:", error);
 
     const statusCode = error?.statusCode || error?.response?.status || 500;
@@ -119,9 +145,9 @@ export async function getActiveSessions(req, res) {
       status: "active",
       $or: [{ host: userId }, { participant: userId }, { participants: userId }],
     })
-      .populate("host", "name profileImage email clerkId")
-      .populate("participants", "name profileImage email clerkId")
-      .populate("participant", "name profileImage email clerkId")
+      .populate("host", PUBLIC_USER_FIELDS)
+      .populate("participants", PUBLIC_USER_FIELDS)
+      .populate("participant", PUBLIC_USER_FIELDS)
       .sort({ createdAt: -1 })
       .limit(20);
 
@@ -141,6 +167,9 @@ export async function getMyRecentSessions(req, res) {
       status: "completed",
       $or: [{ host: userId }, { participant: userId }, { participants: userId }],
     })
+      .populate("host", PUBLIC_USER_FIELDS)
+      .populate("participants", PUBLIC_USER_FIELDS)
+      .populate("participant", PUBLIC_USER_FIELDS)
       .sort({ createdAt: -1 })
       .limit(20);
 
@@ -154,17 +183,27 @@ export async function getMyRecentSessions(req, res) {
 export async function getSessionById(req, res) {
   try {
     const { id } = req.params;
+    const userId = req.user._id.toString();
 
     const query = mongoose.Types.ObjectId.isValid(id)
       ? { $or: [{ _id: id }, { inviteCode: id }] }
       : { inviteCode: id };
 
     const session = await Session.findOne(query)
-      .populate("host", "name email profileImage clerkId")
-      .populate("participants", "name email profileImage clerkId")
-      .populate("participant", "name email profileImage clerkId");
+      .populate("host", PUBLIC_USER_FIELDS)
+      .populate("participants", PUBLIC_USER_FIELDS)
+      .populate("participant", PUBLIC_USER_FIELDS);
 
     if (!session) return res.status(404).json({ message: "Session not found" });
+
+    const isMember =
+      session.host?._id?.toString() === userId ||
+      session.participant?._id?.toString() === userId ||
+      (session.participants || []).some((p) => p?._id?.toString() === userId);
+
+    if (session.status === "completed" && !isMember) {
+      return res.status(403).json({ message: "Access denied to completed session" });
+    }
 
     res.status(200).json({ session });
   } catch (error) {
@@ -198,14 +237,36 @@ export async function joinSession(req, res) {
       return res.status(200).json({ session, message: "Already joined" });
     }
 
-    const currentMembers = getMemberCount(session);
-    if (currentMembers >= session.maxMembers) {
-      return res.status(409).json({ message: "Session is full" });
+    const updateDoc = {
+      $addToSet: { participants: userId },
+    };
+    if (!session.participant) {
+      updateDoc.$set = { participant: userId };
     }
 
-    session.participants = [...(session.participants || []), userId];
-    if (!session.participant) session.participant = userId;
-    await session.save();
+    const updatedSession = await Session.findOneAndUpdate(
+      {
+        _id: session._id,
+        status: "active",
+        host: { $ne: userId },
+        participants: { $ne: userId },
+        $expr: { $lt: [{ $add: [1, { $size: "$participants" }] }, "$maxMembers"] },
+      },
+      updateDoc,
+      { new: true }
+    );
+
+    if (!updatedSession) {
+      const latest = await Session.findById(session._id);
+      if (!latest) return res.status(404).json({ message: "Session not found" });
+      if (latest.status !== "active") {
+        return res.status(400).json({ message: "Cannot join a completed session" });
+      }
+      if (getParticipantIds(latest).has(userIdString)) {
+        return res.status(200).json({ session: latest, message: "Already joined" });
+      }
+      return res.status(409).json({ message: "Session is full" });
+    }
 
     await ensureStreamUser({
       id: clerkId,
@@ -213,10 +274,10 @@ export async function joinSession(req, res) {
       image: req.user?.profileImage || "",
     });
 
-    const channel = chatClient.channel("messaging", session.callId);
+    const channel = chatClient.channel("messaging", updatedSession.callId);
     await channel.addMembers([clerkId]);
 
-    res.status(200).json({ session });
+    res.status(200).json({ session: updatedSession });
   } catch (error) {
     console.log("Error in joinSession controller:", error.message);
     res.status(500).json({ message: "Internal Server Error" });

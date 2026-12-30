@@ -1,6 +1,9 @@
+import crypto from "crypto";
 import mammoth from "mammoth";
-import { generateAiReply, streamAiReply } from "../lib/aiClient.js";
+import { PDFParse, VerbosityLevel } from "pdf-parse";
+import { generateAiReply, getAiProviderStatus, streamAiReply } from "../lib/aiClient.js";
 import { ENV } from "../lib/env.js";
+import { analyzeKeywordAlignment } from "../lib/resumeKeywords.js";
 
 const PLACEHOLDER_ENV_PATTERNS = [
   /^your[_-]/i,
@@ -34,30 +37,37 @@ const decodeBase64Audio = (audioBase64 = "") => {
   };
 };
 
-const SUPPORTED_RESUME_TYPES = new Map([["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"]]);
+const SUPPORTED_RESUME_TYPES = new Map([
+  ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
+  ["application/pdf", "pdf"],
+  ["text/plain", "txt"],
+]);
 const MAX_RESUME_CHARS_FOR_AI = 5400;
 const MAX_JOB_DESCRIPTION_CHARS_FOR_AI = 2400;
 const RESUME_EXTRACTION_TIMEOUT_MS = 12000;
 const RESUME_TEXT_CACHE = new Map();
 
 const getResumeFileKind = (file) => {
-  const mimeKind = SUPPORTED_RESUME_TYPES.get(file?.mimetype || "");
+  const mimeKind = SUPPORTED_RESUME_TYPES.get((file?.mimetype || "").toLowerCase());
   if (mimeKind) return mimeKind;
 
   const originalName = (file?.originalname || "").toLowerCase();
   if (originalName.endsWith(".docx")) return "docx";
+  if (originalName.endsWith(".pdf")) return "pdf";
+  if (originalName.endsWith(".txt")) return "txt";
   return "";
 };
 
 const getResumeCacheKey = (file) => {
-  return `${file?.originalname || "resume"}:${file?.size || 0}`;
+  const hash = crypto.createHash("sha256").update(file.buffer).digest("hex");
+  return `${getResumeFileKind(file)}:${hash}`;
 };
 
 const tokenizeKeywords = (text = "") =>
   Array.from(
     new Set(
-      (text.toLowerCase().match(/[a-z][a-z0-9+#.-]{2,}/g) || []).filter(
-        (token) => !["with", "from", "that", "this", "have", "your", "about", "into", "using", "were", "them"].includes(token)
+      (text.toLowerCase().match(/[a-z][a-z0-9+#.-]{1,}/g) || []).filter(
+        (token) => token.length >= 2
       )
     )
   );
@@ -149,39 +159,9 @@ const shortenResumeForAi = (resumeText = "", jobDescription = "") => {
 };
 
 const buildQuickResumePreview = ({ resumeText = "", jobDescription = "", targetRole = "" }) => {
-  const resumeKeywords = tokenizeKeywords(resumeText);
-  const jobKeywords = tokenizeKeywords(jobDescription);
-  const overlap = jobKeywords.filter((keyword) => resumeKeywords.includes(keyword));
-  const missing = jobKeywords.filter((keyword) => !resumeKeywords.includes(keyword));
-  const score = jobKeywords.length ? Math.min(100, Math.round((overlap.length / jobKeywords.length) * 100)) : 0;
-  const resumeLower = resumeText.toLowerCase();
-  const skillTerms = [
-    "react",
-    "javascript",
-    "typescript",
-    "python",
-    "java",
-    "node",
-    "sql",
-    "aws",
-    "docker",
-    "git",
-    "api",
-    "testing",
-    "css",
-    "html",
-  ];
-  const matchedSkillTerms = skillTerms.filter(
-    (term) => jobDescription.toLowerCase().includes(term) && resumeLower.includes(term)
-  );
-  const requestedSkillTerms = skillTerms.filter((term) => jobDescription.toLowerCase().includes(term));
-  const skillScore = requestedSkillTerms.length
-    ? Math.min(100, Math.round((matchedSkillTerms.length / requestedSkillTerms.length) * 100))
-    : score;
-  const bulletCount = (resumeText.match(/^\s*[-*•]/gm) || []).length;
-  const metricSignalCount = (resumeText.match(/\b\d+%|\b\d+\+|\b\d+\s*(years|yrs|months|users|clients|projects|features)\b/gi) || []).length;
-  const experienceScore = Math.min(100, bulletCount * 8 + metricSignalCount * 12 + (/\bexperience\b/i.test(resumeText) ? 20 : 0));
-  const keywordCoverageScore = score;
+  const alignment = analyzeKeywordAlignment(resumeText, jobDescription);
+  const { overall: score, skillsScore: skillScore, experienceScore, keywordCoverage: keywordCoverageScore, overlap, missing } =
+    alignment;
   const sectionScores = {
     overall: score,
     skills: skillScore,
@@ -227,6 +207,26 @@ const buildQuickResumePreview = ({ resumeText = "", jobDescription = "", targetR
   };
 };
 
+const extractPdfText = async (buffer) => {
+  const parser = new PDFParse({
+    data: new Uint8Array(buffer),
+    verbosity: VerbosityLevel.ERRORS,
+    disableFontFace: true,
+    useSystemFonts: true,
+    isEvalSupported: false,
+  });
+  try {
+    const result = await withTimeout(
+      parser.getText(),
+      RESUME_EXTRACTION_TIMEOUT_MS,
+      "PDF resume scan timed out. Please try a simpler PDF or paste the resume text."
+    );
+    return (result?.text || "").replace(/\n?--\s*\d+\s+of\s+\d+\s*--\n?/gi, "\n");
+  } finally {
+    await parser.destroy().catch(() => {});
+  }
+};
+
 const extractResumeTextFromUpload = async (file) => {
   if (!file?.buffer?.length) {
     throw new Error("Resume file is required.");
@@ -234,7 +234,7 @@ const extractResumeTextFromUpload = async (file) => {
 
   const fileKind = getResumeFileKind(file);
   if (!fileKind) {
-    throw new Error("Only DOCX resumes are supported.");
+    throw new Error("Only PDF, DOCX, and TXT resumes are supported.");
   }
 
   const cacheKey = getResumeCacheKey(file);
@@ -247,13 +247,21 @@ const extractResumeTextFromUpload = async (file) => {
     };
   }
 
-  const parsed = await withTimeout(
-    mammoth.extractRawText({ buffer: file.buffer }),
-    RESUME_EXTRACTION_TIMEOUT_MS,
-    "Resume scan timed out. Please try again with a simpler DOCX file."
-  );
-  const extractedText = parsed?.value?.trim?.() || "";
+  let rawText = "";
+  if (fileKind === "txt") {
+    rawText = file.buffer.toString("utf8");
+  } else if (fileKind === "pdf") {
+    rawText = await extractPdfText(file.buffer);
+  } else {
+    const parsed = await withTimeout(
+      mammoth.extractRawText({ buffer: file.buffer }),
+      RESUME_EXTRACTION_TIMEOUT_MS,
+      "Resume scan timed out. Please try again with a simpler DOCX file."
+    );
+    rawText = parsed?.value || "";
+  }
 
+  const extractedText = rawText.trim();
   const normalizedText = normalizeExtractedResumeText(extractedText);
 
   if (normalizedText) {
@@ -271,14 +279,19 @@ const extractResumeTextFromUpload = async (file) => {
   };
 };
 
+export function getAiStatus(req, res) {
+  return res.status(200).json(getAiProviderStatus());
+}
+
 export async function askAiCoach(req, res) {
   try {
-    const { messages, mode = "coach", topic = "", difficulty = "", allowLocalFallback = false } = req.body;
+    const { messages, mode = "coach", topic = "", difficulty = "", channel = "chat", allowLocalFallback = false } = req.body;
 
     const result = await generateAiReply({
       mode,
       topic,
       difficulty,
+      channel,
       messages,
       allowLocalFallback,
     });
@@ -297,13 +310,15 @@ export async function streamAiCoach(req, res) {
   const abortController = new AbortController();
   let clientDisconnected = false;
 
-  req.on("close", () => {
-    clientDisconnected = true;
-    abortController.abort();
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      clientDisconnected = true;
+      abortController.abort();
+    }
   });
 
   try {
-    const { messages, mode = "coach", topic = "", difficulty = "" } = req.body;
+    const { messages, mode = "coach", topic = "", difficulty = "", channel = "chat" } = req.body;
 
     res.status(200);
     res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
@@ -314,6 +329,7 @@ export async function streamAiCoach(req, res) {
       mode,
       topic,
       difficulty,
+      channel,
       messages,
       allowLocalFallback,
       signal: abortController.signal,
@@ -368,18 +384,31 @@ export async function streamResumeCheck(req, res) {
     res.write(`${JSON.stringify(event)}\n`);
   };
 
-  req.on("close", () => {
-    clientDisconnected = true;
-    abortController.abort();
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      clientDisconnected = true;
+      abortController.abort();
+    }
   });
 
   try {
-    const { jobDescription = "", targetRole = "" } = req.body || {};
-    if (!req.file) {
+    const { jobDescription = "", targetRole = "", resumeText: pastedResumeText = "" } = req.body || {};
+    const trimmedJobDescription = typeof jobDescription === "string" ? jobDescription.trim() : "";
+    const trimmedPastedResume = typeof pastedResumeText === "string" ? pastedResumeText.trim() : "";
+
+    if (!req.file && !trimmedPastedResume) {
       return res.status(400).json({
-        message: "Resume upload is required. Choose a DOCX file from local storage and try again.",
+        message: "Resume input is required. Upload a PDF, DOCX, or TXT file or paste your resume text.",
       });
     }
+
+    if (!trimmedJobDescription) {
+      return res.status(400).json({
+        message: "Job description is required for an accurate comparison.",
+      });
+    }
+
+    const aiStatus = getAiProviderStatus();
 
     res.status(200);
     res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
@@ -392,46 +421,68 @@ export async function streamResumeCheck(req, res) {
     writeEvent({
       type: "meta",
       provider: "scanning",
-      model: req.file?.originalname || "resume-upload",
-    });
-    writeEvent({
-      type: "status",
-      stage: "upload_received",
-      message: "Resume received. Preparing file scan...",
+      model: req.file?.originalname || "pasted-resume",
     });
 
-    writeEvent({
-      type: "status",
-      stage: "extracting_resume",
-      message: `Scanning ${req.file.originalname || "resume"} for readable content... This should be quick for DOCX.`,
-    });
-    const { text: resumeText, fileKind, fromCache } = await extractResumeTextFromUpload(req.file);
+    let resumeText = "";
+    let fromCache = false;
 
-    if (fromCache) {
+    if (req.file) {
       writeEvent({
         type: "status",
-        stage: "resume_cache_hit",
-        message: "Using cached resume scan for this file. Starting analysis faster...",
+        stage: "upload_received",
+        message: "Resume received. Preparing file scan...",
       });
+
+      writeEvent({
+        type: "status",
+        stage: "extracting_resume",
+        message: `Scanning ${req.file.originalname || "resume"} for readable content...`,
+      });
+
+      const extracted = await extractResumeTextFromUpload(req.file);
+      resumeText = extracted.text;
+      fromCache = extracted.fromCache;
+
+      if (fromCache) {
+        writeEvent({
+          type: "status",
+          stage: "resume_cache_hit",
+          message: "Using cached resume scan for this file. Starting analysis faster...",
+        });
+      }
+    } else {
+      writeEvent({
+        type: "status",
+        stage: "upload_received",
+        message: "Pasted resume received. Preparing analysis...",
+      });
+      resumeText = normalizeExtractedResumeText(trimmedPastedResume);
     }
 
     if (!resumeText.trim()) {
-      return res.status(400).json({ message: "We could not extract readable text from the uploaded resume." });
+      writeEvent({
+        type: "error",
+        message:
+          "We could not extract readable text from that resume. If it is a scanned image PDF, try exporting text-based PDF/DOCX or paste the resume text directly.",
+      });
+      return res.end();
     }
 
-    if (!jobDescription.trim()) {
-      return res.status(400).json({ message: "Job description is required for an accurate comparison." });
-    }
+    const providerLabel =
+      aiStatus.provider === "local"
+        ? "local analyzer"
+        : `${aiStatus.provider} (${aiStatus.model})`;
 
     writeEvent({
       type: "status",
       stage: "starting_ai",
-      message: "Resume scan complete. Starting Ollama analysis...",
+      message: `Resume scan complete. Starting ${providerLabel} review...`,
     });
 
     const quickPreview = buildQuickResumePreview({
       resumeText,
-      jobDescription,
+      jobDescription: trimmedJobDescription,
       targetRole,
     });
     writeEvent({
@@ -441,14 +492,8 @@ export async function streamResumeCheck(req, res) {
       content: quickPreview.content,
     });
 
-    writeEvent({
-      type: "meta",
-      provider: ENV.AI_PROVIDER || "ollama",
-      model: ENV.OLLAMA_MODEL || "unknown",
-    });
-
-    const optimizedResumeText = shortenResumeForAi(resumeText, jobDescription);
-    const optimizedJobDescription = shortenJobDescription(jobDescription);
+    const optimizedResumeText = shortenResumeForAi(resumeText, trimmedJobDescription);
+    const optimizedJobDescription = shortenJobDescription(trimmedJobDescription);
 
     for await (const event of streamAiReply({
       mode: "resume",
@@ -460,7 +505,7 @@ export async function streamResumeCheck(req, res) {
             resumeText: optimizedResumeText,
             jobDescription: optimizedJobDescription,
             targetRole,
-            fileName: req.file?.originalname || "",
+            fileName: req.file?.originalname || "Pasted resume text",
           }),
         },
       ],
@@ -558,48 +603,5 @@ export async function transcribeAudio(req, res) {
   } catch (error) {
     console.error("Error in transcribeAudio controller:", error.message);
     return res.status(500).json({ message: error.message || "Failed to transcribe audio." });
-  }
-}
-
-export async function createSimliAvatarSession(req, res) {
-  try {
-    if (!ENV.SIMLI_API_KEY || !ENV.SIMLI_FACE_ID) {
-      return res.status(400).json({
-        message: "Simli avatar is not configured. Add SIMLI_API_KEY and SIMLI_FACE_ID in backend/.env.",
-      });
-    }
-
-    const response = await fetch("https://api.simli.ai/compose/token", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-simli-api-key": ENV.SIMLI_API_KEY,
-      },
-      body: JSON.stringify({
-        faceId: ENV.SIMLI_FACE_ID,
-        apiVersion: "v2",
-        handleSilence: true,
-        maxSessionLength: Number(ENV.SIMLI_MAX_SESSION_LENGTH || 1800),
-        maxIdleTime: Number(ENV.SIMLI_MAX_IDLE_TIME || 300),
-        audioInputFormat: "pcm16",
-      }),
-    });
-
-    const data = await response.json().catch(() => ({}));
-
-    if (!response.ok || !data?.session_token) {
-      return res.status(400).json({
-        message: data?.detail?.[0]?.msg || data?.message || data?.error || "Failed to create Simli avatar session",
-      });
-    }
-
-    return res.status(200).json({
-      sessionToken: data.session_token,
-      faceId: ENV.SIMLI_FACE_ID,
-      transportMode: "livekit",
-    });
-  } catch (error) {
-    console.error("Error in createSimliAvatarSession controller:", error.message);
-    return res.status(500).json({ message: error.message || "Failed to create Simli avatar session" });
   }
 }

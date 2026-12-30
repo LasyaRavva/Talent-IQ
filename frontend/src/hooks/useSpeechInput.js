@@ -300,9 +300,7 @@ function useSpeechInput({ onTranscript, onError, lang = "en-US", allowRecordedFa
           if (recognitionRef.current === recognition) {
             recognitionRef.current = null;
           }
-          if (inputMode === "speech") {
-            setInputMode("idle");
-          }
+          setInputMode((prev) => (prev === "speech" ? "idle" : prev));
         };
 
         recognitionRef.current = recognition;
@@ -315,7 +313,7 @@ function useSpeechInput({ onTranscript, onError, lang = "en-US", allowRecordedFa
         await startRecorderFallback(baseText);
       }
     },
-    [SpeechRecognitionApi, allowRecordedFallback, inputMode, isEdgeBrowser, lang, startRecorderFallback]
+    [SpeechRecognitionApi, allowRecordedFallback, isEdgeBrowser, lang, startRecorderFallback]
   );
 
   const toggleListening = useCallback(

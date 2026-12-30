@@ -1,18 +1,24 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
+  CheckIcon,
+  ClipboardPasteIcon,
+  CopyIcon,
   DownloadIcon,
-  FileUpIcon,
   FileSearchIcon,
+  FileTextIcon,
+  FileUpIcon,
   Loader2Icon,
+  RotateCcwIcon,
   ScanSearchIcon,
   ShieldAlertIcon,
   SparklesIcon,
   TargetIcon,
 } from "lucide-react";
 import Navbar from "../components/Navbar";
+import FormattedMessage from "../components/FormattedMessage";
 import { aiApi } from "../api/ai";
 
 const starterJob = `Frontend Developer
@@ -25,17 +31,36 @@ Preferred:
 - Metrics-driven impact
 - Experience improving accessibility and user experience`;
 
-const extractScore = (text) => {
-  const match = text.match(/match score:\s*([0-9]{1,3})/i) || text.match(/\b([0-9]{1,3})\s*\/\s*100\b/);
+const extractScore = (text = "") => {
+  const clean = text.replace(/[*_`]/g, "");
+  const match =
+    clean.match(/match score\s*:?\s*\n?\s*([0-9]{1,3})/i) ||
+    clean.match(/\b([0-9]{1,3})\s*\/\s*100\b/);
   if (!match) return null;
   const score = Number(match[1]);
   if (Number.isNaN(score)) return null;
   return Math.max(0, Math.min(100, score));
 };
 
+const extractSectionScores = (text = "") => {
+  const clean = text.replace(/[*_`]/g, "");
+  const skillsMatch = clean.match(/skills match\s*:\s*([0-9]{1,3})/i);
+  const experienceMatch = clean.match(/experience signals\s*:\s*([0-9]{1,3})/i);
+  const keywordMatch = clean.match(/keyword coverage\s*:\s*([0-9]{1,3})/i);
+
+  if (!skillsMatch && !experienceMatch && !keywordMatch) return null;
+
+  const clamp = (val) => (val ? Math.max(0, Math.min(100, Number(val))) : null);
+  return {
+    skills: clamp(skillsMatch?.[1]),
+    experience: clamp(experienceMatch?.[1]),
+    keywordCoverage: clamp(keywordMatch?.[1]),
+  };
+};
+
 const getProviderTone = (provider) => {
   const normalized = (provider || "").toLowerCase();
-  if (normalized === "ollama") {
+  if (normalized === "gemini" || normalized === "openai" || normalized === "ollama") {
     return "border-emerald-400/30 bg-emerald-400/12 text-emerald-200";
   }
 
@@ -45,6 +70,10 @@ const getProviderTone = (provider) => {
 
   if (normalized === "local") {
     return "border-amber-300/30 bg-amber-300/12 text-amber-100";
+  }
+
+  if (normalized === "error") {
+    return "border-rose-400/30 bg-rose-400/12 text-rose-200";
   }
 
   return "border-white/12 bg-white/6 text-white/78";
@@ -85,7 +114,7 @@ const buildFeedbackPdfBlob = ({ analysis, score, targetRole, resumeName, section
   const headerLines = [
     "Talent IQ Resume Feedback",
     targetRole ? `Target Role: ${targetRole}` : "Target Role: -",
-    resumeName ? `Resume File: ${resumeName}` : "Resume File: -",
+    resumeName ? `Resume Source: ${resumeName}` : "Resume Source: Pasted Text",
     `Match Score: ${score ?? "--"}/100`,
   ];
 
@@ -165,44 +194,106 @@ const buildFeedbackPdfBlob = ({ analysis, score, targetRole, resumeName, section
   return new Blob([pdf], { type: "application/pdf" });
 };
 
+const isSupportedResumeFile = (file) => {
+  if (!file) return false;
+  const name = (file.name || "").toLowerCase();
+  const type = (file.type || "").toLowerCase();
+  return (
+    type === "application/pdf" ||
+    name.endsWith(".pdf") ||
+    type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    name.endsWith(".docx") ||
+    type === "text/plain" ||
+    name.endsWith(".txt")
+  );
+};
+
 function ResumeCheckerPage() {
+  const [inputMode, setInputMode] = useState("file");
   const [targetRole, setTargetRole] = useState("Frontend Developer");
   const [resumeFile, setResumeFile] = useState(null);
+  const [pastedResumeText, setPastedResumeText] = useState("");
   const [jobDescription, setJobDescription] = useState(starterJob);
+  const [isDragging, setIsDragging] = useState(false);
   const [analysis, setAnalysis] = useState("");
   const [liveScore, setLiveScore] = useState(null);
   const [sectionScores, setSectionScores] = useState(null);
   const [isFeedbackReady, setIsFeedbackReady] = useState(false);
-  const [statusMessage, setStatusMessage] = useState("Upload a resume file from local storage, then paste the job description to get streamed feedback.");
+  const [copiedAnalysis, setCopiedAnalysis] = useState(false);
+  const [statusMessage, setStatusMessage] = useState(
+    "Upload a PDF, DOCX, or TXT resume—or paste your resume text—then compare against the job description."
+  );
   const [provider, setProvider] = useState("-");
   const [model, setModel] = useState("-");
+  const [configuredStatus, setConfiguredStatus] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [mobileTab, setMobileTab] = useState("input");
+  const fileInputRef = useRef(null);
   const abortControllerRef = useRef(null);
+  const previewFallbackRef = useRef(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    aiApi
+      .getStatus()
+      .then((status) => {
+        if (!isMounted || !status) return;
+        setConfiguredStatus(status);
+        setProvider((prev) => (prev === "-" ? status.provider || "-" : prev));
+        setModel((prev) => (prev === "-" ? status.model || "-" : prev));
+      })
+      .catch(() => {});
+
+    return () => {
+      isMounted = false;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const score = useMemo(() => liveScore ?? extractScore(analysis), [analysis, liveScore]);
-  const canAnalyze = Boolean(resumeFile) && jobDescription.trim().length > 80 && !isAnalyzing;
+  const hasResumeInput =
+    inputMode === "file" ? Boolean(resumeFile) : pastedResumeText.trim().length >= 80;
+  const hasJobDescription = jobDescription.trim().length >= 40;
+  const canAnalyze = hasResumeInput && hasJobDescription && !isAnalyzing;
   const canDownloadFeedback = Boolean(analysis.trim()) && isFeedbackReady;
 
-  const handleResumeSelect = (event) => {
-    const file = event.target.files?.[0] || null;
+  const validateAndSetFile = (file) => {
     if (!file) {
       setResumeFile(null);
       return;
     }
 
-    const isDocx =
-      file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-      file.name.toLowerCase().endsWith(".docx");
+    if (!isSupportedResumeFile(file)) {
+      toast.error("Unsupported file format. Please upload a PDF, DOCX, or TXT resume.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setResumeFile(null);
+      return;
+    }
 
-    if (!isDocx) {
-      toast.error("Upload a DOCX resume.");
-      event.target.value = "";
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("File exceeds the 5 MB limit.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setResumeFile(null);
       return;
     }
 
     setResumeFile(file);
-    setStatusMessage("DOCX selected. This is the supported format for reliable scanning.");
+    setStatusMessage(`${file.name} selected and ready to analyze.`);
+  };
+
+  const handleResumeSelect = (event) => {
+    const file = event.target.files?.[0] || null;
+    validateAndSetFile(file);
+  };
+
+  const handleDrop = (event) => {
+    event.preventDefault();
+    setIsDragging(false);
+    const file = event.dataTransfer.files?.[0] || null;
+    if (file) {
+      setInputMode("file");
+      validateAndSetFile(file);
+    }
   };
 
   const downloadFeedbackPdf = () => {
@@ -212,7 +303,7 @@ function ResumeCheckerPage() {
       analysis,
       score,
       targetRole,
-      resumeName: resumeFile?.name || "",
+      resumeName: inputMode === "file" ? resumeFile?.name || "" : "Pasted Resume Text",
       sectionScores,
     });
 
@@ -224,12 +315,51 @@ function ResumeCheckerPage() {
     URL.revokeObjectURL(url);
   };
 
+  const copyAnalysis = async () => {
+    if (!analysis.trim()) return;
+    try {
+      await navigator.clipboard.writeText(analysis);
+      setCopiedAnalysis(true);
+      toast.success("Feedback copied to clipboard");
+      window.setTimeout(() => setCopiedAnalysis(false), 1800);
+    } catch {
+      toast.error("Could not copy feedback");
+    }
+  };
+
+  const resetForm = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setResumeFile(null);
+    setPastedResumeText("");
+    setAnalysis("");
+    setLiveScore(null);
+    setSectionScores(null);
+    setIsFeedbackReady(false);
+    setIsAnalyzing(false);
+    setMobileTab("input");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setProvider(configuredStatus?.provider || "-");
+    setModel(configuredStatus?.model || "-");
+    setStatusMessage("Cleared. Upload a new resume or paste text to run another check.");
+  };
+
   const startAnalysis = async () => {
-    if (!canAnalyze) {
-      toast.error("Upload a resume file and add the job description before running analysis.");
+    if (!hasResumeInput) {
+      toast.error(
+        inputMode === "file"
+          ? "Upload a PDF, DOCX, or TXT resume first."
+          : "Paste at least 80 characters of resume text first."
+      );
       return;
     }
 
+    if (!hasJobDescription) {
+      toast.error("Add a job description (at least 40 characters) to compare against.");
+      return;
+    }
+
+    setMobileTab("review");
     abortControllerRef.current?.abort();
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
@@ -238,47 +368,62 @@ function ResumeCheckerPage() {
     setAnalysis("");
     setLiveScore(null);
     setSectionScores(null);
+    previewFallbackRef.current = null;
     setIsFeedbackReady(false);
     setProvider("connecting");
     setModel("-");
-    setStatusMessage("Uploading resume and preparing scan...");
+    setStatusMessage("Preparing resume analysis...");
 
     try {
       let finalReply = "";
 
       await aiApi.askResumeCheckStream({
-        resumeFile,
+        resumeFile: inputMode === "file" ? resumeFile : null,
+        resumeText: inputMode === "text" ? pastedResumeText : "",
         jobDescription,
         targetRole,
         signal: abortController.signal,
         onEvent: (event) => {
           if (event.type === "status") {
-            if (provider === "connecting") {
-              setProvider("scanning");
-            }
+            setProvider((prev) => (prev === "connecting" ? "scanning" : prev));
             setStatusMessage(event.message || "Preparing analysis...");
             return;
           }
 
           if (event.type === "preview") {
-            setAnalysis(event.content || "");
-            setLiveScore(typeof event.score === "number" ? event.score : null);
-            setSectionScores(event.sectionScores || null);
+            previewFallbackRef.current = {
+              score: typeof event.score === "number" ? event.score : null,
+              sectionScores: event.sectionScores || null,
+            };
             setIsFeedbackReady(false);
-            setStatusMessage("Quick preview ready. Waiting for full Ollama feedback...");
+            setStatusMessage("Resume scanned. Generating full AI review...");
             return;
           }
 
           if (event.type === "meta") {
             setProvider(event.provider || "unknown");
             setModel(event.model || "unknown");
-            setStatusMessage(`Connected to ${event.provider || "AI provider"}. Streaming feedback now...`);
+            setStatusMessage(
+              event.provider === "local"
+                ? "Running offline keyword & structure review..."
+                : `Connected to ${event.provider || "AI provider"}. Streaming feedback...`
+            );
             return;
           }
 
           if (event.type === "delta") {
             finalReply += event.content || "";
             setAnalysis(finalReply);
+            const streamedScore = extractScore(finalReply);
+            if (streamedScore !== null) setLiveScore(streamedScore);
+            const streamedSections = extractSectionScores(finalReply);
+            if (streamedSections) {
+              setSectionScores((prev) => ({
+                skills: streamedSections.skills ?? prev?.skills ?? null,
+                experience: streamedSections.experience ?? prev?.experience ?? null,
+                keywordCoverage: streamedSections.keywordCoverage ?? prev?.keywordCoverage ?? null,
+              }));
+            }
             setIsFeedbackReady(false);
             setStatusMessage("Streaming resume feedback...");
             return;
@@ -289,9 +434,24 @@ function ResumeCheckerPage() {
             setProvider(event.provider || "unknown");
             setModel(event.model || "unknown");
             setAnalysis(finalReply);
-            setLiveScore(extractScore(finalReply));
+            const finalScore = extractScore(finalReply);
+            setLiveScore(finalScore ?? previewFallbackRef.current?.score ?? null);
+            const parsedSections = extractSectionScores(finalReply);
+            const fallbackSections = previewFallbackRef.current?.sectionScores;
+            if (parsedSections || fallbackSections) {
+              setSectionScores({
+                skills: parsedSections?.skills ?? fallbackSections?.skills ?? null,
+                experience: parsedSections?.experience ?? fallbackSections?.experience ?? null,
+                keywordCoverage:
+                  parsedSections?.keywordCoverage ?? fallbackSections?.keywordCoverage ?? null,
+              });
+            }
             setIsFeedbackReady(true);
-            setStatusMessage("Analysis complete.");
+            setStatusMessage(
+              event.warnings?.length
+                ? "Completed with offline fallback (external AI provider unavailable)."
+                : "Analysis complete."
+            );
           }
         },
       });
@@ -319,81 +479,125 @@ function ResumeCheckerPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top,rgba(59,130,246,0.12),transparent_26%),radial-gradient(circle_at_80%_0%,rgba(16,185,129,0.12),transparent_22%),#0d1117] text-white">
+    <div className="min-h-screen overflow-x-hidden bg-[radial-gradient(circle_at_top,rgba(59,130,246,0.12),transparent_26%),radial-gradient(circle_at_80%_0%,rgba(16,185,129,0.12),transparent_22%),#0d1117] text-white">
       <Navbar />
 
-      <div className="mx-auto max-w-7xl px-4 py-8">
-        <div className="mb-8 rounded-[32px] border border-white/10 bg-[linear-gradient(135deg,rgba(59,130,246,0.16),rgba(16,185,129,0.12),rgba(255,255,255,0.04))] p-7 shadow-[0_30px_90px_rgba(0,0,0,0.28)]">
-          <div className="flex flex-wrap items-start justify-between gap-5">
+      <div className="mx-auto max-w-7xl px-3 py-3 pb-28 sm:px-4 sm:py-8 md:pb-12">
+        <div className="mb-4 rounded-[22px] border border-white/10 bg-[linear-gradient(135deg,rgba(59,130,246,0.16),rgba(16,185,129,0.12),rgba(255,255,255,0.04))] p-4 shadow-[0_30px_90px_rgba(0,0,0,0.28)] sm:mb-8 sm:rounded-[32px] sm:p-7">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-5">
             <div className="max-w-3xl">
-              <p className="text-xs uppercase tracking-[0.28em] text-cyan-200/75">Resume Checker</p>
-              <h1 className="mt-3 text-4xl font-black leading-tight sm:text-5xl">
+              <p className="text-[11px] uppercase tracking-[0.26em] text-cyan-200/75 sm:text-xs">Resume Checker</p>
+              <h1 className="mt-1.5 text-xl font-black leading-tight sm:mt-3 sm:text-4xl lg:text-5xl">
                 Real-time resume feedback that stays evidence-first
               </h1>
-              <p className="mt-4 max-w-2xl text-sm leading-7 text-white/72 sm:text-base">
-                Compare your resume against a target role and job description. The checker is designed to be practical and conservative:
-                it flags missing evidence, avoids inventing qualifications, and gives rewrite ideas you can verify before applying.
+              <p className="mt-1.5 text-xs leading-5 text-white/72 sm:mt-4 sm:max-w-2xl sm:text-base sm:leading-7">
+                Upload a PDF, DOCX, or TXT resume—or paste text—and compare against your target job description.
               </p>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="rounded-[24px] border border-white/10 bg-black/20 px-4 py-4">
-                <p className="text-xs uppercase tracking-[0.18em] text-white/45">Provider</p>
-                <p className="mt-2 text-sm font-semibold text-white">{provider}</p>
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
+              <div className="min-w-0 rounded-2xl border border-white/10 bg-black/20 px-2.5 py-2 sm:rounded-[24px] sm:px-4 sm:py-4">
+                <p className="text-[10px] uppercase tracking-[0.14em] text-white/45 sm:text-xs">Provider</p>
+                <p className="mt-0.5 truncate text-xs font-semibold capitalize text-white sm:mt-2 sm:text-sm">{provider}</p>
               </div>
-              <div className="rounded-[24px] border border-white/10 bg-black/20 px-4 py-4">
-                <p className="text-xs uppercase tracking-[0.18em] text-white/45">Model</p>
-                <p className="mt-2 text-sm font-semibold text-white">{model}</p>
+              <div className="min-w-0 rounded-2xl border border-white/10 bg-black/20 px-2.5 py-2 sm:rounded-[24px] sm:px-4 sm:py-4">
+                <p className="text-[10px] uppercase tracking-[0.14em] text-white/45 sm:text-xs">Model</p>
+                <p className="mt-0.5 truncate text-xs font-semibold text-white sm:mt-2 sm:text-sm">{model}</p>
               </div>
-              <div className="rounded-[24px] border border-white/10 bg-black/20 px-4 py-4">
-                <p className="text-xs uppercase tracking-[0.18em] text-white/45">Match Score</p>
-                <p className="mt-2 text-sm font-semibold text-white">{score ?? "--"}{score !== null ? "/100" : ""}</p>
+              <div className="min-w-0 rounded-2xl border border-white/10 bg-black/20 px-2.5 py-2 sm:rounded-[24px] sm:px-4 sm:py-4">
+                <p className="text-[10px] uppercase tracking-[0.14em] text-white/45 sm:text-xs">Score</p>
+                <p className="mt-0.5 text-xs font-semibold text-white sm:mt-2 sm:text-sm">
+                  {score ?? "--"}
+                  {score !== null ? "/100" : ""}
+                </p>
               </div>
             </div>
           </div>
 
-          <div className="mt-6 grid gap-4 md:grid-cols-3">
+          <div className="mt-6 hidden gap-4 md:grid md:grid-cols-3">
             <div className="rounded-[24px] border border-emerald-400/20 bg-emerald-400/10 p-4 text-sm text-emerald-50">
               <div className="flex items-center gap-2 font-semibold">
                 <CheckCircle2Icon className="size-4" />
-                What it does well
+                Evidence-backed match
               </div>
               <p className="mt-2 leading-7 text-emerald-50/82">
-                Compares resume evidence to job requirements and highlights strengths, gaps, and rewrite opportunities.
+                Compares your actual resume content to job requirements and highlights strengths, gaps, and rewrite ideas.
               </p>
             </div>
             <div className="rounded-[24px] border border-amber-300/20 bg-amber-300/10 p-4 text-sm text-amber-50">
               <div className="flex items-center gap-2 font-semibold">
                 <ShieldAlertIcon className="size-4" />
-                Accuracy guardrail
+                No fabricated claims
               </div>
               <p className="mt-2 leading-7 text-amber-50/82">
-                It should not invent projects, metrics, tools, or experience. If the resume does not prove something, the result should say so.
+                Never invents projects, metrics, or tools. Missing qualifications are called out clearly so you can address them.
               </p>
             </div>
             <div className="rounded-[24px] border border-cyan-300/20 bg-cyan-300/10 p-4 text-sm text-cyan-50">
               <div className="flex items-center gap-2 font-semibold">
                 <AlertTriangleIcon className="size-4" />
-                Important limit
+                Export & iterate
               </div>
               <p className="mt-2 leading-7 text-cyan-50/82">
-                This is advisory feedback, not a hiring decision. Verify every suggested rewrite before using it in an application.
+                Copy structured feedback or export a PDF report to refine your resume before submitting applications.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
-          <section className="space-y-6">
-            <div className="rounded-[30px] border border-white/10 bg-[#111723] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.24)]">
-              <div className="mb-5 flex items-center gap-3">
-                <div className="flex size-12 items-center justify-center rounded-2xl bg-cyan-400/14 text-cyan-200">
-                  <TargetIcon className="size-5" />
+        {/* Mobile/Tablet Quick Workspace Tabs (eliminates stacked scrolling) */}
+        <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-2xl border border-white/10 bg-[#111723] p-1.5 xl:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileTab("input")}
+            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold transition sm:text-sm ${
+              mobileTab === "input"
+                ? "bg-cyan-400 text-slate-950 shadow-sm"
+                : "text-white/70 hover:text-white"
+            }`}
+          >
+            <TargetIcon className="size-4" />
+            1. Resume & JD
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileTab("review")}
+            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold transition sm:text-sm ${
+              mobileTab === "review"
+                ? "bg-emerald-400 text-slate-950 shadow-sm"
+                : "text-white/70 hover:text-white"
+            }`}
+          >
+            <FileSearchIcon className="size-4" />
+            <span>
+              2. Live Review
+              {score !== null ? ` (${score})` : isAnalyzing ? " ..." : ""}
+            </span>
+          </button>
+        </div>
+
+        <div className="grid gap-6 xl:grid-cols-[1.02fr_0.98fr]">
+          <section className={`space-y-6 ${mobileTab === "input" ? "block" : "hidden xl:block"}`}>
+            <div className="w-full rounded-[22px] border border-white/10 bg-[#111723] p-4 shadow-[0_24px_80px_rgba(0,0,0,0.24)] sm:rounded-[30px] sm:p-6">
+              <div className="mb-4 flex items-center justify-between gap-3 sm:mb-5">
+                <div className="flex items-center gap-3">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-cyan-400/14 text-cyan-200 sm:size-12">
+                    <TargetIcon className="size-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-white sm:text-2xl">Resume & Job Input</h2>
+                    <p className="text-xs text-white/60 sm:text-sm">Supports PDF, DOCX, TXT or pasted text.</p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-2xl font-bold text-white">Input</h2>
-                  <p className="text-sm text-white/60">Upload your DOCX resume and we will scan it directly for evidence-based feedback.</p>
-                </div>
+
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white/75 transition hover:bg-white/10 hover:text-white"
+                >
+                  <RotateCcwIcon className="size-3.5" />
+                  Reset
+                </button>
               </div>
 
               <label className="mb-5 block">
@@ -407,56 +611,131 @@ function ResumeCheckerPage() {
                 />
               </label>
 
-              <label className="mb-5 block">
-                <span className="mb-2 block text-sm font-medium text-white/85">Resume File</span>
-                <div className="rounded-[24px] border border-dashed border-white/15 bg-[#0a0f17] p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <div className="flex size-11 items-center justify-center rounded-2xl bg-white/6 text-cyan-200">
-                        <FileUpIcon className="size-5" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-white">Upload DOCX</p>
-                        <p className="text-xs text-white/55">DOCX only. This keeps the scan reliable and avoids misleading PDF extraction issues.</p>
-                      </div>
-                    </div>
-
-                    <label className="inline-flex cursor-pointer items-center rounded-full border border-white/12 bg-white/6 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10">
-                      Choose File
-                      <input
-                        type="file"
-                        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                        onChange={handleResumeSelect}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="mt-4 rounded-2xl border border-white/8 bg-black/20 px-4 py-3 text-sm text-white/72">
-                    {resumeFile
-                      ? `${resumeFile.name} | ${(resumeFile.size / 1024 / 1024).toFixed(2)} MB`
-                      : "No resume selected yet."}
+              <div className="mb-5">
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-white/85">Resume Source</span>
+                  <div className="inline-flex rounded-full border border-white/10 bg-[#0a0f17] p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setInputMode("file")}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold transition ${
+                        inputMode === "file" ? "bg-cyan-400 text-slate-950" : "text-white/70 hover:text-white"
+                      }`}
+                    >
+                      <FileUpIcon className="size-3.5" />
+                      Upload File
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInputMode("text")}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold transition ${
+                        inputMode === "text" ? "bg-cyan-400 text-slate-950" : "text-white/70 hover:text-white"
+                      }`}
+                    >
+                      <ClipboardPasteIcon className="size-3.5" />
+                      Paste Text
+                    </button>
                   </div>
                 </div>
-              </label>
+
+                {inputMode === "file" ? (
+                  <div
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={handleDrop}
+                    className={`rounded-[24px] border border-dashed p-5 transition ${
+                      isDragging
+                        ? "border-cyan-300 bg-cyan-400/10"
+                        : "border-white/15 bg-[#0a0f17]"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-center gap-3">
+                        <div className="flex size-11 items-center justify-center rounded-2xl bg-white/6 text-cyan-200">
+                          <FileUpIcon className="size-5" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-medium text-white">Drop your resume here or browse</p>
+                          <p className="text-xs text-white/55">Supports PDF, DOCX, or TXT up to 5 MB.</p>
+                        </div>
+                      </div>
+
+                      <label className="inline-flex cursor-pointer items-center rounded-full border border-white/12 bg-white/6 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10">
+                        Choose File
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+                          onChange={handleResumeSelect}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-black/25 px-4 py-3 text-sm text-white/75">
+                      <span className="flex items-center gap-2 truncate">
+                        <FileTextIcon className="size-4 shrink-0 text-cyan-300" />
+                        {resumeFile
+                          ? `${resumeFile.name} (${(resumeFile.size / 1024).toFixed(0)} KB)`
+                          : "No resume file selected yet."}
+                      </span>
+                      {resumeFile ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResumeFile(null);
+                            if (fileInputRef.current) fileInputRef.current.value = "";
+                          }}
+                          className="text-xs font-medium text-white/60 hover:text-white"
+                        >
+                          Remove
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <textarea
+                      rows={5}
+                      value={pastedResumeText}
+                      onChange={(event) => setPastedResumeText(event.target.value)}
+                      className="min-h-[120px] w-full rounded-[20px] border border-white/10 bg-[#0a0f17] px-4 py-3 text-sm leading-6 text-white outline-none transition focus:border-cyan-300 sm:min-h-[200px] sm:rounded-[24px] sm:py-4 sm:leading-7"
+                      placeholder="Paste your resume text here (summary, skills, experience, projects, education)..."
+                    />
+                    <p className="mt-1.5 text-xs text-white/50">
+                      {pastedResumeText.trim().length} characters
+                      {pastedResumeText.trim().length < 80 ? " (at least 80 characters recommended)" : " — ready"}
+                    </p>
+                  </div>
+                )}
+              </div>
 
               <label className="block">
-                <span className="mb-2 block text-sm font-medium text-white/85">Job Description</span>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-sm font-medium text-white/85">Job Description</span>
+                  <span className="text-xs text-white/50">
+                    {jobDescription.trim().length} chars
+                    {jobDescription.trim().length < 40 ? " (min 40)" : ""}
+                  </span>
+                </div>
                 <textarea
-                  rows={14}
+                  rows={5}
                   value={jobDescription}
                   onChange={(event) => setJobDescription(event.target.value)}
-                  className="w-full rounded-[24px] border border-white/10 bg-[#0a0f17] px-4 py-4 text-sm leading-7 text-white outline-none transition focus:border-cyan-300"
+                  className="min-h-[120px] w-full rounded-[20px] border border-white/10 bg-[#0a0f17] px-4 py-3 text-sm leading-6 text-white outline-none transition focus:border-cyan-300 sm:min-h-[240px] sm:rounded-[24px] sm:py-4 sm:leading-7"
                   placeholder="Paste the target job description here..."
                 />
               </label>
 
-              <div className="mt-5 flex flex-wrap gap-3">
+              <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-5">
                 <button
                   type="button"
                   onClick={startAnalysis}
                   disabled={!canAnalyze}
-                  className="inline-flex items-center gap-2 rounded-full bg-[linear-gradient(90deg,#38bdf8,#10b981)] px-6 py-3 text-sm font-semibold text-slate-950 transition hover:scale-[1.01] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[linear-gradient(90deg,#38bdf8,#10b981)] px-6 py-3 text-sm font-semibold text-slate-950 transition hover:scale-[1.01] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
                 >
                   {isAnalyzing ? <Loader2Icon className="size-4 animate-spin" /> : <ScanSearchIcon className="size-4" />}
                   {isAnalyzing ? "Analyzing..." : "Analyze Resume"}
@@ -466,10 +745,16 @@ function ResumeCheckerPage() {
                   <button
                     type="button"
                     onClick={stopAnalysis}
-                    className="rounded-full border border-white/12 bg-white/6 px-5 py-3 text-sm font-semibold text-white"
+                    className="rounded-full border border-white/12 bg-white/6 px-5 py-3 text-sm font-semibold text-white hover:bg-white/10"
                   >
                     Stop
                   </button>
+                ) : null}
+
+                {!hasResumeInput && !isAnalyzing ? (
+                  <span className="text-xs text-amber-200/80">
+                    {inputMode === "file" ? "Select a PDF, DOCX, or TXT file to begin." : "Paste at least 80 characters of resume text."}
+                  </span>
                 ) : null}
               </div>
 
@@ -479,88 +764,112 @@ function ResumeCheckerPage() {
                     ? "Live AI: connecting..."
                     : provider === "scanning"
                       ? "Live AI: scanning resume..."
-                    : provider !== "-"
-                      ? `Live AI: ${provider}${model !== "-" ? ` | ${model}` : ""}`
-                      : "Live AI: waiting to connect"}
+                      : provider !== "-"
+                        ? `Live AI: ${provider}${model !== "-" ? ` | ${model}` : ""}`
+                        : "Live AI: ready"}
                 </div>
-                <p className="text-white/60">{statusMessage}</p>
+                <p className="text-white/65">{statusMessage}</p>
               </div>
             </div>
           </section>
 
-          <section className="rounded-[30px] border border-white/10 bg-[#0f1520] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.24)]">
-              <div className="mb-5 flex items-center gap-3">
-                <div className="flex size-12 items-center justify-center rounded-2xl bg-emerald-400/12 text-emerald-200">
+          <section className={`rounded-[22px] border border-white/10 bg-[#0f1520] p-4 shadow-[0_24px_80px_rgba(0,0,0,0.24)] sm:rounded-[30px] sm:p-6 ${mobileTab === "review" ? "block" : "hidden xl:block"}`}>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-5">
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-400/12 text-emerald-200 sm:size-12">
                   <FileSearchIcon className="size-5" />
                 </div>
                 <div>
-                  <h2 className="text-2xl font-bold text-white">Live Review</h2>
-                  <p className="text-sm text-white/60">The response streams in real time and stays grounded in the uploaded resume content.</p>
+                  <h2 className="text-lg font-bold text-white sm:text-2xl">Live Review</h2>
+                  <p className="text-xs text-white/60 sm:text-sm">Grounded strictly in your resume and job description.</p>
                 </div>
               </div>
 
-            <div className="mb-4 grid gap-4 md:grid-cols-2">
-              <div className="rounded-[24px] border border-white/10 bg-white/[0.04] p-4">
-                <p className="text-xs uppercase tracking-[0.2em] text-white/45">Review Checklist</p>
-                <ul className="mt-3 space-y-2 text-sm leading-7 text-white/72">
-                  <li>Resume must be uploaded as DOCX</li>
-                  <li>Evidence-backed strengths only</li>
-                  <li>Missing requirements called out clearly</li>
-                  <li>No fake metrics or invented tools</li>
-                  <li>Representation and rewrite suggestions tailored to the target role</li>
-                </ul>
-              </div>
-              <div className="rounded-[24px] border border-white/10 bg-white/[0.04] p-4">
-                <p className="text-xs uppercase tracking-[0.2em] text-white/45">Best Use</p>
-                <ul className="mt-3 space-y-2 text-sm leading-7 text-white/72">
-                  <li>Check alignment before applying</li>
-                  <li>Find missing keywords and weak proof</li>
-                  <li>Rewrite vague bullets into sharper ones</li>
-                  <li>Compare multiple versions of the same resume</li>
-                </ul>
+              <div className="flex items-center gap-2">
+                {score !== null ? (
+                  <div className="rounded-full border border-emerald-400/30 bg-emerald-400/12 px-3 py-1 text-xs font-bold text-emerald-200 sm:px-4 sm:py-1.5 sm:text-sm">
+                    Match {score}/100
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setMobileTab("input")}
+                  className="rounded-full border border-white/12 bg-white/6 px-3 py-1 text-xs font-semibold text-white/80 xl:hidden"
+                >
+                  Edit Input
+                </button>
               </div>
             </div>
 
+            {sectionScores ? (
+              <div className="mb-4 grid gap-3 md:grid-cols-3">
+                {[
+                  { label: "Skills Match", value: sectionScores.skills },
+                  { label: "Experience Signals", value: sectionScores.experience },
+                  { label: "Keyword Coverage", value: sectionScores.keywordCoverage },
+                ].map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="flex flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-3"
+                  >
+                    <div className="flex items-start justify-between gap-2 text-[11px] font-medium uppercase tracking-wider text-white/60">
+                      <span className="leading-snug">{metric.label}</span>
+                      <span className="shrink-0 font-semibold text-white">{metric.value ?? "--"}/100</span>
+                    </div>
+                    <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-500"
+                        style={{ width: `${Math.max(0, Math.min(100, metric.value ?? 0))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
             <div className="rounded-[26px] border border-cyan-400/12 bg-[linear-gradient(180deg,rgba(15,23,42,0.92),rgba(6,10,18,0.98))] p-5">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-sm text-white/66">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-white/65">
                   <SparklesIcon className="size-4 text-cyan-200" />
-                  Structured output should include Match Score, Strong Matches, Gaps, Risk Flags, Rewrite Suggestions, and Verdict.
+                  Sections: Match Score, Section Scores, Strong Matches, Gaps, Risk Flags, Rewrite Suggestions, Verdict.
                 </div>
-                {score !== null ? (
-                  <div className="rounded-full border border-emerald-400/30 bg-emerald-400/12 px-3 py-1 text-sm font-semibold text-emerald-200">
-                    Score {score}/100
-                  </div>
-                ) : null}
               </div>
 
-              {sectionScores ? (
-                <div className="mb-4 grid gap-3 md:grid-cols-3">
-                  <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-                    <p className="text-xs uppercase tracking-[0.18em] text-white/45">Skills Match</p>
-                    <p className="mt-2 text-lg font-semibold text-white">{sectionScores.skills ?? "--"}/100</p>
+              <div className="min-h-[340px] max-h-[680px] overflow-y-auto rounded-[22px] border border-white/8 bg-black/20 p-4 text-sm leading-7 text-slate-100 sm:min-h-[520px] sm:p-5">
+                {analysis ? (
+                  <FormattedMessage content={analysis} />
+                ) : isAnalyzing ? (
+                  <div className="flex h-full min-h-[300px] flex-col items-center justify-center gap-3 text-center text-white/70 sm:min-h-[460px]">
+                    <Loader2Icon className="size-9 animate-spin text-cyan-300" />
+                    <p className="text-base font-semibold text-white">Analyzing your resume...</p>
+                    <p className="max-w-md text-xs leading-6 text-white/55">{statusMessage}</p>
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-                    <p className="text-xs uppercase tracking-[0.18em] text-white/45">Experience Signals</p>
-                    <p className="mt-2 text-lg font-semibold text-white">{sectionScores.experience ?? "--"}/100</p>
+                ) : (
+                  <div className="flex h-full min-h-[300px] flex-col items-center justify-center text-center text-white/50 sm:min-h-[460px]">
+                    <FileSearchIcon className="mb-3 size-10 text-cyan-300/45" />
+                    <p className="max-w-md text-sm leading-6">
+                      Upload a PDF, DOCX, or TXT resume (or paste resume text) and click{" "}
+                      <span className="font-semibold text-white/80">Analyze Resume</span> to stream an evidence-based review.
+                    </p>
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-                    <p className="text-xs uppercase tracking-[0.18em] text-white/45">Keyword Coverage</p>
-                    <p className="mt-2 text-lg font-semibold text-white">{sectionScores.keywordCoverage ?? "--"}/100</p>
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="min-h-[620px] whitespace-pre-wrap rounded-[22px] border border-white/8 bg-black/20 p-5 text-sm leading-7 text-slate-100">
-                {analysis || "Run the analysis to see a live, evidence-based review of the resume against the job description."}
+                )}
               </div>
 
-              <div className="mt-4 flex justify-end">
+              <div className="mt-4 flex flex-wrap justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={copyAnalysis}
+                  disabled={!analysis.trim()}
+                  className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/6 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {copiedAnalysis ? <CheckIcon className="size-4 text-emerald-300" /> : <CopyIcon className="size-4" />}
+                  {copiedAnalysis ? "Copied" : "Copy Review"}
+                </button>
                 <button
                   type="button"
                   onClick={downloadFeedbackPdf}
                   disabled={!canDownloadFeedback}
-                  className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/6 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/6 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <DownloadIcon className="size-4" />
                   Download Feedback PDF

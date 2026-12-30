@@ -15,7 +15,7 @@ function DashboardPage() {
   const navigate = useNavigate();
   const { user } = useUser();
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [roomConfig, setRoomConfig] = useState({ problem: "", difficulty: "" });
+  const [roomConfig, setRoomConfig] = useState({ problem: "", difficulty: "", maxMembers: 5 });
   const [joinCode, setJoinCode] = useState("");
 
   const createSessionMutation = useCreateSession();
@@ -32,6 +32,7 @@ function DashboardPage() {
       const createdSessionResponse = await createSessionMutation.mutateAsync({
         problem: roomConfig.problem,
         difficulty: roomConfig.difficulty.toLowerCase(),
+        maxMembers: Number(roomConfig.maxMembers || 5),
         callId: clientCallId,
       });
 
@@ -95,7 +96,7 @@ function DashboardPage() {
 
   return (
     <>
-      <div className="min-h-screen bg-base-300">
+      <div className="min-h-screen overflow-x-hidden bg-base-300">
         <Navbar />
         <WelcomeSection
           onCreateSession={() => setShowCreateModal(true)}
@@ -104,7 +105,7 @@ function DashboardPage() {
           onJoinByCode={handleJoinByCode}
         />
 
-        <div className="container mx-auto px-6 pb-16">
+        <div className="container mx-auto px-4 pb-28 sm:px-6 md:pb-16">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <StatsCards
               activeSessionsCount={activeSessions.length}

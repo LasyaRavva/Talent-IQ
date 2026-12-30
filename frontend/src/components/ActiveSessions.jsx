@@ -45,17 +45,17 @@ function ActiveSessions({ sessions, isLoading, isUserInSession }) {
                 key={session._id}
                 className="card bg-base-200 border-2 border-base-300 hover:border-primary/50"
               >
-                <div className="flex items-center justify-between gap-4 p-5">
+                <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
                   {/* LEFT SIDE */}
-                  <div className="flex items-center gap-4 flex-1">
-                    <div className="relative size-14 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center">
-                      <Code2Icon className="size-7 text-white" />
-                      <div className="absolute -top-1 -right-1 size-4 bg-success rounded-full border-2 border-base-100" />
+                  <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center sm:gap-4">
+                    <div className="relative flex size-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-secondary sm:size-14">
+                      <Code2Icon className="size-6 text-white sm:size-7" />
+                      <div className="absolute -right-1 -top-1 size-3.5 rounded-full border-2 border-base-100 bg-success sm:size-4" />
                     </div>
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-2">
-                        <h3 className="font-bold text-lg truncate">{session.problem}</h3>
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <h3 className="truncate text-base font-bold sm:text-lg">{session.problem}</h3>
                         <span
                           className={`badge badge-sm ${getDifficultyBadgeClass(
                             session.difficulty
@@ -66,13 +66,13 @@ function ActiveSessions({ sessions, isLoading, isUserInSession }) {
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-4 text-sm opacity-80">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm opacity-80">
                         <div className="flex items-center gap-1.5">
-                          <CrownIcon className="size-4" />
-                          <span className="font-medium">{session.host?.name}</span>
+                          <CrownIcon className="size-4 shrink-0" />
+                          <span className="truncate font-medium">{session.host?.name}</span>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <UsersIcon className="size-4" />
+                          <UsersIcon className="size-4 shrink-0" />
                           <span className="text-xs">{currentMembers}/{maxMembers}</span>
                         </div>
                         {isFull && !isUserInSession(session) ? (
@@ -85,11 +85,11 @@ function ActiveSessions({ sessions, isLoading, isUserInSession }) {
                   </div>
 
                   {isFull && !isUserInSession(session) ? (
-                    <button className="btn btn-disabled btn-sm">Full</button>
+                    <button className="btn btn-disabled btn-sm w-full sm:w-auto">Full</button>
                   ) : (
                     <Link
                       to={`/session/${session.inviteCode || session._id}`}
-                      className="btn btn-primary btn-sm gap-2"
+                      className="btn btn-primary btn-sm w-full gap-2 sm:w-auto"
                     >
                       {isUserInSession(session) ? "Rejoin" : "Join"}
                       <ArrowRightIcon className="size-4" />

@@ -24,6 +24,7 @@ export const ENV = {
   PORT: process.env.PORT,
   DB_URL: process.env.DB_URL,
   NODE_ENV: process.env.NODE_ENV,
+  ALLOW_DEV_AUTH_BYPASS: process.env.ALLOW_DEV_AUTH_BYPASS,
   CLIENT_URL: process.env.CLIENT_URL,
   INNGEST_EVENT_KEY: process.env.INNGEST_EVENT_KEY,
   INNGEST_SIGNING_KEY: process.env.INNGEST_SIGNING_KEY,
@@ -37,8 +38,4 @@ export const ENV = {
   GEMINI_MODEL: process.env.GEMINI_MODEL,
   OLLAMA_BASE_URL: process.env.OLLAMA_BASE_URL,
   OLLAMA_MODEL: process.env.OLLAMA_MODEL,
-  SIMLI_API_KEY: process.env.SIMLI_API_KEY,
-  SIMLI_FACE_ID: process.env.SIMLI_FACE_ID,
-  SIMLI_MAX_SESSION_LENGTH: process.env.SIMLI_MAX_SESSION_LENGTH,
-  SIMLI_MAX_IDLE_TIME: process.env.SIMLI_MAX_IDLE_TIME,
 };

@@ -20,8 +20,9 @@ export const protectRoute = async (req, res, next) => {
   try {
     const auth = getAuthContext(req);
     const claims = auth.sessionClaims || {};
-    const isDev = ENV.NODE_ENV !== "production";
-    const devClerkId = isDev ? getDevHeader(req, "x-dev-clerk-user-id") : "";
+    const allowDevBypass =
+      ENV.NODE_ENV === "development" && ENV.ALLOW_DEV_AUTH_BYPASS === "true";
+    const devClerkId = allowDevBypass ? getDevHeader(req, "x-dev-clerk-user-id") : "";
     const clerkId = auth.userId || devClerkId;
 
     if (!clerkId) {
@@ -31,9 +32,9 @@ export const protectRoute = async (req, res, next) => {
     // find user in db by clerk ID
     let user = await User.findOne({ clerkId });
 
-    const headerEmail = isDev ? getDevHeader(req, "x-dev-user-email") : "";
-    const headerName = isDev ? getDevHeader(req, "x-dev-user-name") : "";
-    const headerImage = isDev ? getDevHeader(req, "x-dev-user-image") : "";
+    const headerEmail = allowDevBypass ? getDevHeader(req, "x-dev-user-email") : "";
+    const headerName = allowDevBypass ? getDevHeader(req, "x-dev-user-name") : "";
+    const headerImage = allowDevBypass ? getDevHeader(req, "x-dev-user-image") : "";
 
     if (!user) {
       const email = claims.email || claims.email_address || headerEmail || `${clerkId}@local.user`;

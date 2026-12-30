@@ -10,7 +10,9 @@ import {
   VideoIcon,
 } from "lucide-react";
 import { aiApi } from "../api/ai";
-import SimliAvatarTile from "./SimliAvatarTile";
+import AiVoiceStudioTile from "./AiVoiceStudioTile";
+import FormattedMessage from "./FormattedMessage";
+import { stripMarkdownForSpeech } from "../lib/utils";
 import useSpeechInput from "../hooks/useSpeechInput";
 
 const coachIntro =
@@ -70,9 +72,11 @@ function AiSessionCompanion({ topic = "Data Structures and Algorithms", difficul
 
   const speakText = (text) => {
     if (!voiceEnabled || typeof window === "undefined" || !window.speechSynthesis) return;
+    const cleanSpeech = stripMarkdownForSpeech(text);
+    if (!cleanSpeech) return;
 
     stopSpeaking();
-    const utterance = new SpeechSynthesisUtterance(text);
+    const utterance = new SpeechSynthesisUtterance(cleanSpeech);
     utterance.rate = 1;
     utterance.pitch = 1;
     utterance.onstart = () => setIsSpeaking(true);
@@ -87,7 +91,18 @@ function AiSessionCompanion({ topic = "Data Structures and Algorithms", difficul
   }, [messages, liveTranscript]);
 
   useEffect(() => {
+    let isMounted = true;
+    aiApi
+      .getStatus()
+      .then((status) => {
+        if (!isMounted || !status) return;
+        setLastProvider((prev) => (prev === "-" ? status.provider || "-" : prev));
+        setLastModel((prev) => (prev === "-" ? status.model || "-" : prev));
+      })
+      .catch(() => {});
+
     return () => {
+      isMounted = false;
       streamAbortControllerRef.current?.abort();
       stopListening();
       stopSpeaking();
@@ -130,7 +145,7 @@ function AiSessionCompanion({ topic = "Data Structures and Algorithms", difficul
         mode,
         topic,
         difficulty,
-        messages: nextMessages,
+        messages: nextMessages.slice(0, -1),
         allowLocalFallback: true,
         signal: abortController.signal,
         onEvent: (event) => {
@@ -283,8 +298,8 @@ function AiSessionCompanion({ topic = "Data Structures and Algorithms", difficul
       </div>
 
       <div className="px-4 pt-4">
-        <SimliAvatarTile
-          title={mode === "interview" ? "AI Interview Camera" : "AI Coach Camera"}
+        <AiVoiceStudioTile
+          title={mode === "interview" ? "AI Interview Studio" : "AI Coach Studio"}
           statusText={aiStatus}
           accentActive={isLiveStreaming || isSpeaking}
         />
@@ -304,25 +319,27 @@ function AiSessionCompanion({ topic = "Data Structures and Algorithms", difficul
             className={`chat ${message.role === "assistant" ? "chat-start" : "chat-end"}`}
           >
             <div
-              className={`chat-bubble whitespace-pre-wrap ${
+              className={`chat-bubble ${
                 message.role === "assistant"
                   ? "chat-bubble-primary text-primary-content"
-                  : "chat-bubble-secondary text-secondary-content"
+                  : "chat-bubble-secondary whitespace-pre-wrap text-secondary-content"
               }`}
             >
-              {message.content}
+              {message.role === "assistant" ? (
+                message.content ? (
+                  <FormattedMessage content={message.content} />
+                ) : (
+                  <span className="flex items-center gap-2">
+                    <Loader2Icon className="size-4 animate-spin" />
+                    AI is responding...
+                  </span>
+                )
+              ) : (
+                message.content
+              )}
             </div>
           </div>
         ))}
-
-        {isSending && (
-          <div className="chat chat-start">
-            <div className="chat-bubble chat-bubble-primary text-primary-content flex items-center gap-2">
-              <Loader2Icon className="size-4 animate-spin" />
-              AI is responding...
-            </div>
-          </div>
-        )}
         <div ref={bottomRef} />
       </div>
 

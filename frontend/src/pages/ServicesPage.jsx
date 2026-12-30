@@ -77,7 +77,7 @@ function ServicesPage() {
   const { isSignedIn } = useUser();
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[linear-gradient(180deg,#120f16_0%,#171419_28%,#0d1218_100%)] text-white">
+    <div className="min-h-screen overflow-x-hidden pb-24 md:pb-0 bg-[linear-gradient(180deg,#120f16_0%,#171419_28%,#0d1218_100%)] text-white">
       {isSignedIn ? (
         <Navbar />
       ) : (
@@ -95,15 +95,15 @@ function ServicesPage() {
               </div>
             </Link>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 sm:gap-3">
               <Link
                 to="/services"
-                className="rounded-full border border-white/15 bg-white/8 px-4 py-2 text-sm font-medium text-white/85"
+                className="hidden rounded-full border border-white/15 bg-white/8 px-4 py-2 text-sm font-medium text-white/85 sm:inline-block"
               >
                 Services
               </Link>
               <SignInButton mode="redirect">
-                <button className="rounded-full bg-[linear-gradient(90deg,#f59e0b,#22c55e)] px-5 py-2.5 text-sm font-semibold text-slate-950 transition-transform duration-300 hover:scale-105">
+                <button className="rounded-full bg-[linear-gradient(90deg,#f59e0b,#22c55e)] px-4 py-2 text-xs font-semibold text-slate-950 transition-transform duration-300 hover:scale-105 sm:px-5 sm:py-2.5 sm:text-sm">
                   Sign In
                 </button>
               </SignInButton>
@@ -117,15 +117,15 @@ function ServicesPage() {
         <div className="service-orb service-orb-cyan" />
         <div className="service-grid-lines" />
 
-        <div className="relative mx-auto grid max-w-7xl gap-12 px-4 py-20 lg:grid-cols-[1.15fr_0.85fr] lg:items-center">
-          <div className="space-y-8">
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/8 px-4 py-2 text-sm text-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.18)]">
-              <BrainCircuitIcon className="size-4 text-[#86efac]" />
+        <div className="relative mx-auto grid max-w-7xl gap-8 px-4 py-12 sm:gap-12 sm:py-20 lg:grid-cols-[1.15fr_0.85fr] lg:items-center">
+          <div className="space-y-6 sm:space-y-8">
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/8 px-3.5 py-1.5 text-xs text-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.18)] sm:px-4 sm:py-2 sm:text-sm">
+              <BrainCircuitIcon className="size-4 shrink-0 text-[#86efac]" />
               Interview practice, live collaboration, and AI coaching
             </div>
 
-            <div className="space-y-5">
-              <h1 className="max-w-4xl text-5xl font-black leading-[0.98] sm:text-6xl lg:text-7xl">
+            <div className="space-y-4 sm:space-y-5">
+              <h1 className="max-w-4xl text-3xl font-black leading-[1.06] sm:text-5xl lg:text-7xl">
                 Services that turn
                 <span className="bg-[linear-gradient(90deg,#fcd34d,#86efac,#7dd3fc)] bg-clip-text text-transparent">
                   {" "}

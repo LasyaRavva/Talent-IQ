@@ -31,13 +31,13 @@ function VideoCallUI({ chatClient, channel, onLeave, aiParticipant }) {
   }
 
   return (
-    <div className="h-full flex gap-3 relative str-video">
-      <div className="flex-1 flex flex-col gap-3">
+    <div className="relative flex h-full gap-3 overflow-hidden str-video">
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
         {/* Participants count badge and Chat Toggle */}
-        <div className="flex items-center justify-between gap-2 bg-base-100 p-3 rounded-lg shadow">
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-base-100 p-2.5 shadow sm:p-3">
           <div className="flex items-center gap-2">
-            <UsersIcon className="w-5 h-5 text-primary" />
-            <span className="font-semibold">
+            <UsersIcon className="size-4 text-primary sm:size-5" />
+            <span className="text-sm font-semibold sm:text-base">
               {participantCount} {participantCount === 1 ? "participant" : "participants"}
             </span>
           </div>
@@ -53,16 +53,16 @@ function VideoCallUI({ chatClient, channel, onLeave, aiParticipant }) {
           )}
         </div>
 
-        <div className={`flex-1 ${aiParticipant ? "grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(320px,0.9fr)]" : ""}`}>
-          <div className="bg-base-300 rounded-lg overflow-hidden relative min-h-[420px] h-full">
+        <div className={`min-h-0 flex-1 ${aiParticipant ? "grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(320px,0.9fr)]" : ""}`}>
+          <div className="relative h-full min-h-[260px] overflow-hidden rounded-lg bg-base-300 sm:min-h-[380px]">
             <SpeakerLayout />
           </div>
           {aiParticipant ? (
-            <div className="min-h-[420px]">{aiParticipant}</div>
+            <div className="min-h-[320px]">{aiParticipant}</div>
           ) : null}
         </div>
 
-        <div className="bg-base-100 p-3 rounded-lg shadow flex justify-center">
+        <div className="flex justify-center overflow-x-auto rounded-lg bg-base-100 p-2 shadow sm:p-3">
           <CallControls onLeave={() => (onLeave ? onLeave() : navigate("/dashboard"))} />
         </div>
       </div>
@@ -71,8 +71,10 @@ function VideoCallUI({ chatClient, channel, onLeave, aiParticipant }) {
 
       {chatClient && channel && (
         <div
-          className={`flex flex-col rounded-lg shadow overflow-hidden bg-[#272a30] transition-all duration-300 ease-in-out ${
-            isChatOpen ? "w-80 opacity-100" : "w-0 opacity-0"
+          className={`flex flex-col overflow-hidden rounded-lg bg-[#272a30] shadow transition-all duration-300 ease-in-out ${
+            isChatOpen
+              ? "absolute inset-0 z-20 w-full opacity-100 md:static md:w-80"
+              : "pointer-events-none w-0 opacity-0"
           }`}
         >
           {isChatOpen && (

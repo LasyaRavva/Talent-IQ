@@ -196,10 +196,42 @@ function HelpChatWidget() {
     setInput("");
   };
 
+  useEffect(() => {
+    const handleToggleHelp = () => {
+      setIsOpen((prev) => !prev);
+    };
+
+    window.addEventListener("talent-iq:toggle-help", handleToggleHelp);
+    return () => window.removeEventListener("talent-iq:toggle-help", handleToggleHelp);
+  }, []);
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("talent-iq:help-state", { detail: { isOpen } }));
+  }, [isOpen]);
+
+  useEffect(() => {
+    setIsOpen(false);
+  }, [location.pathname]);
+
+  const hideDesktopTrigger =
+    location.pathname === "/ai-coach" ||
+    location.pathname.startsWith("/session/") ||
+    location.pathname.startsWith("/problem/");
+
+  if (!isOpen && hideDesktopTrigger) {
+    return null;
+  }
+
   return (
-    <div className="fixed bottom-5 right-5 z-[70]">
+    <div
+      className={
+        isOpen
+          ? "fixed inset-x-3 bottom-24 z-[70] mx-auto max-w-[380px] md:inset-x-auto md:bottom-5 md:right-5 md:mx-0 md:w-[360px]"
+          : "fixed bottom-5 right-5 z-[70] hidden md:block"
+      }
+    >
       {isOpen ? (
-        <div className="help-chat-shell flex h-[580px] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-[28px] border border-white/12 bg-[#0f1218]/94 text-white shadow-[0_30px_90px_rgba(0,0,0,0.35)] backdrop-blur-2xl">
+        <div className="help-chat-shell flex h-[min(520px,calc(100vh-8rem))] w-full flex-col overflow-hidden rounded-[28px] border border-white/12 bg-[#0f1218]/94 text-white shadow-[0_30px_90px_rgba(0,0,0,0.35)] backdrop-blur-2xl md:h-[min(560px,calc(100vh-5rem))]">
           <div className="flex items-start justify-between gap-4 border-b border-white/10 bg-[linear-gradient(135deg,rgba(245,158,11,0.16),rgba(34,197,94,0.16),rgba(56,189,248,0.12))] px-5 py-4">
             <div className="flex items-start gap-3">
               <div className="mt-0.5 flex size-11 items-center justify-center rounded-2xl bg-white/10">
@@ -244,7 +276,10 @@ function HelpChatWidget() {
                         <button
                           key={`${message.id}-${action.to}-${action.label}`}
                           type="button"
-                          onClick={() => navigate(action.to)}
+                          onClick={() => {
+                            setIsOpen(false);
+                            navigate(action.to);
+                          }}
                           className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-black/20 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-black/30"
                         >
                           {action.label}
@@ -300,7 +335,7 @@ function HelpChatWidget() {
         <button
           type="button"
           onClick={() => setIsOpen(true)}
-          className="help-chat-trigger group relative flex items-center rounded-full border border-white/12 bg-[#0f1218]/92 p-2 text-white shadow-[0_22px_55px_rgba(0,0,0,0.28)] backdrop-blur-xl transition-transform duration-300 hover:scale-105"
+          className="help-chat-trigger group relative hidden items-center rounded-full border border-white/12 bg-[#0f1218]/92 p-2 text-white shadow-[0_22px_55px_rgba(0,0,0,0.28)] backdrop-blur-xl transition-transform duration-300 hover:scale-105 md:flex"
           aria-label="Open help chat"
         >
           <div className="flex size-10 items-center justify-center rounded-full bg-[linear-gradient(135deg,#f59e0b,#22c55e,#38bdf8)] text-white">
