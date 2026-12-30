@@ -576,49 +576,49 @@ function ResumeCheckerPage() {
           </button>
         </div>
 
-        <div className="grid gap-6 xl:grid-cols-[1.02fr_0.98fr]">
-          <section className={`space-y-6 ${mobileTab === "input" ? "block" : "hidden xl:block"}`}>
-            <div className="w-full rounded-[22px] border border-white/10 bg-[#111723] p-4 shadow-[0_24px_80px_rgba(0,0,0,0.24)] sm:rounded-[30px] sm:p-6">
-              <div className="mb-4 flex items-center justify-between gap-3 sm:mb-5">
-                <div className="flex items-center gap-3">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.02fr_0.98fr]">
+          <section className={`min-w-0 space-y-6 ${mobileTab === "input" ? "block" : "hidden xl:block"}`}>
+            <div className="w-full overflow-hidden rounded-[22px] border border-white/10 bg-[#111723] p-3.5 shadow-[0_24px_80px_rgba(0,0,0,0.24)] sm:rounded-[30px] sm:p-6">
+              <div className="mb-4 flex items-start justify-between gap-2 sm:items-center sm:gap-3 sm:mb-5">
+                <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                   <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-cyan-400/14 text-cyan-200 sm:size-12">
                     <TargetIcon className="size-5" />
                   </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-white sm:text-2xl">Resume & Job Input</h2>
-                    <p className="text-xs text-white/60 sm:text-sm">Supports PDF, DOCX, TXT or pasted text.</p>
+                  <div className="min-w-0">
+                    <h2 className="truncate text-base font-bold text-white sm:text-2xl">Resume & Job Input</h2>
+                    <p className="text-xs text-white/60 sm:text-sm">PDF, DOCX, TXT or pasted text.</p>
                   </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={resetForm}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white/75 transition hover:bg-white/10 hover:text-white"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/75 transition hover:bg-white/10 hover:text-white sm:px-3.5 sm:py-2"
                 >
                   <RotateCcwIcon className="size-3.5" />
                   Reset
                 </button>
               </div>
 
-              <label className="mb-5 block">
-                <span className="mb-2 block text-sm font-medium text-white/85">Target Role</span>
+              <label className="mb-4 block sm:mb-5">
+                <span className="mb-1.5 block text-xs font-medium text-white/85 sm:mb-2 sm:text-sm">Target Role</span>
                 <input
                   type="text"
                   value={targetRole}
                   onChange={(event) => setTargetRole(event.target.value)}
-                  className="w-full rounded-2xl border border-white/10 bg-[#0a0f17] px-4 py-3 text-white outline-none transition focus:border-cyan-300"
-                  placeholder="Frontend Developer, Full Stack Engineer, Data Analyst..."
+                  className="w-full min-w-0 rounded-xl border border-white/10 bg-[#0a0f17] px-3.5 py-2.5 text-sm text-white outline-none transition focus:border-cyan-300 sm:rounded-2xl sm:px-4 sm:py-3 sm:text-base"
+                  placeholder="Frontend Developer, Full Stack Engineer..."
                 />
               </label>
 
-              <div className="mb-5">
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <span className="text-sm font-medium text-white/85">Resume Source</span>
-                  <div className="inline-flex rounded-full border border-white/10 bg-[#0a0f17] p-1 text-xs">
+              <div className="mb-4 sm:mb-5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-white/85 sm:text-sm">Resume Source</span>
+                  <div className="inline-flex shrink-0 rounded-full border border-white/10 bg-[#0a0f17] p-1 text-xs">
                     <button
                       type="button"
                       onClick={() => setInputMode("file")}
-                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold transition ${
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs ${
                         inputMode === "file" ? "bg-cyan-400 text-slate-950" : "text-white/70 hover:text-white"
                       }`}
                     >
@@ -628,7 +628,7 @@ function ResumeCheckerPage() {
                     <button
                       type="button"
                       onClick={() => setInputMode("text")}
-                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold transition ${
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs ${
                         inputMode === "text" ? "bg-cyan-400 text-slate-950" : "text-white/70 hover:text-white"
                       }`}
                     >
@@ -646,24 +646,24 @@ function ResumeCheckerPage() {
                     }}
                     onDragLeave={() => setIsDragging(false)}
                     onDrop={handleDrop}
-                    className={`rounded-[24px] border border-dashed p-5 transition ${
+                    className={`rounded-[20px] border border-dashed p-3.5 transition sm:rounded-[24px] sm:p-5 ${
                       isDragging
                         ? "border-cyan-300 bg-cyan-400/10"
                         : "border-white/15 bg-[#0a0f17]"
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <div className="flex items-center gap-3">
-                        <div className="flex size-11 items-center justify-center rounded-2xl bg-white/6 text-cyan-200">
+                    <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-white/6 text-cyan-200 sm:size-11">
                           <FileUpIcon className="size-5" />
                         </div>
-                        <div>
-                          <p className="text-sm font-medium text-white">Drop your resume here or browse</p>
-                          <p className="text-xs text-white/55">Supports PDF, DOCX, or TXT up to 5 MB.</p>
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-white">Drop your resume or browse</p>
+                          <p className="text-xs text-white/55">PDF, DOCX, or TXT up to 5 MB.</p>
                         </div>
                       </div>
 
-                      <label className="inline-flex cursor-pointer items-center rounded-full border border-white/12 bg-white/6 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10">
+                      <label className="inline-flex w-full cursor-pointer items-center justify-center rounded-full border border-white/12 bg-white/6 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/10 sm:w-auto sm:text-sm">
                         Choose File
                         <input
                           ref={fileInputRef}
@@ -675,12 +675,14 @@ function ResumeCheckerPage() {
                       </label>
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-black/25 px-4 py-3 text-sm text-white/75">
-                      <span className="flex items-center gap-2 truncate">
+                    <div className="mt-3 flex min-w-0 items-center justify-between gap-2 rounded-2xl border border-white/8 bg-black/25 px-3 py-2.5 text-xs text-white/75 sm:mt-4 sm:px-4 sm:py-3 sm:text-sm">
+                      <span className="flex min-w-0 flex-1 items-center gap-2">
                         <FileTextIcon className="size-4 shrink-0 text-cyan-300" />
-                        {resumeFile
-                          ? `${resumeFile.name} (${(resumeFile.size / 1024).toFixed(0)} KB)`
-                          : "No resume file selected yet."}
+                        <span className="truncate">
+                          {resumeFile
+                            ? `${resumeFile.name} (${(resumeFile.size / 1024).toFixed(0)} KB)`
+                            : "No resume file selected yet."}
+                        </span>
                       </span>
                       {resumeFile ? (
                         <button
@@ -689,7 +691,7 @@ function ResumeCheckerPage() {
                             setResumeFile(null);
                             if (fileInputRef.current) fileInputRef.current.value = "";
                           }}
-                          className="text-xs font-medium text-white/60 hover:text-white"
+                          className="shrink-0 text-xs font-medium text-white/70 hover:text-white"
                         >
                           Remove
                         </button>
@@ -702,7 +704,7 @@ function ResumeCheckerPage() {
                       rows={5}
                       value={pastedResumeText}
                       onChange={(event) => setPastedResumeText(event.target.value)}
-                      className="min-h-[120px] w-full rounded-[20px] border border-white/10 bg-[#0a0f17] px-4 py-3 text-sm leading-6 text-white outline-none transition focus:border-cyan-300 sm:min-h-[200px] sm:rounded-[24px] sm:py-4 sm:leading-7"
+                      className="min-h-[120px] w-full min-w-0 rounded-[20px] border border-white/10 bg-[#0a0f17] px-3.5 py-3 text-sm leading-6 text-white outline-none transition focus:border-cyan-300 sm:min-h-[200px] sm:rounded-[24px] sm:px-4 sm:py-4 sm:leading-7"
                       placeholder="Paste your resume text here (summary, skills, experience, projects, education)..."
                     />
                     <p className="mt-1.5 text-xs text-white/50">
@@ -714,9 +716,9 @@ function ResumeCheckerPage() {
               </div>
 
               <label className="block">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-sm font-medium text-white/85">Job Description</span>
-                  <span className="text-xs text-white/50">
+                <div className="mb-1.5 flex items-center justify-between gap-2 sm:mb-2">
+                  <span className="text-xs font-medium text-white/85 sm:text-sm">Job Description</span>
+                  <span className="shrink-0 text-xs text-white/50">
                     {jobDescription.trim().length} chars
                     {jobDescription.trim().length < 40 ? " (min 40)" : ""}
                   </span>
@@ -725,7 +727,7 @@ function ResumeCheckerPage() {
                   rows={5}
                   value={jobDescription}
                   onChange={(event) => setJobDescription(event.target.value)}
-                  className="min-h-[120px] w-full rounded-[20px] border border-white/10 bg-[#0a0f17] px-4 py-3 text-sm leading-6 text-white outline-none transition focus:border-cyan-300 sm:min-h-[240px] sm:rounded-[24px] sm:py-4 sm:leading-7"
+                  className="min-h-[120px] w-full min-w-0 rounded-[20px] border border-white/10 bg-[#0a0f17] px-3.5 py-3 text-sm leading-6 text-white outline-none transition focus:border-cyan-300 sm:min-h-[240px] sm:rounded-[24px] sm:px-4 sm:py-4 sm:leading-7"
                   placeholder="Paste the target job description here..."
                 />
               </label>
@@ -758,8 +760,8 @@ function ResumeCheckerPage() {
                 ) : null}
               </div>
 
-              <div className="mt-5 flex flex-wrap items-center gap-3 text-sm">
-                <div className={`rounded-full border px-4 py-2 font-semibold ${getProviderTone(provider)}`}>
+              <div className="mt-4 flex min-w-0 flex-wrap items-center gap-2.5 text-xs sm:mt-5 sm:gap-3 sm:text-sm">
+                <div className={`max-w-full truncate rounded-full border px-3.5 py-1.5 font-semibold sm:px-4 sm:py-2 ${getProviderTone(provider)}`}>
                   {provider === "connecting"
                     ? "Live AI: connecting..."
                     : provider === "scanning"
@@ -768,12 +770,12 @@ function ResumeCheckerPage() {
                         ? `Live AI: ${provider}${model !== "-" ? ` | ${model}` : ""}`
                         : "Live AI: ready"}
                 </div>
-                <p className="text-white/65">{statusMessage}</p>
+                <p className="min-w-0 break-words text-white/65">{statusMessage}</p>
               </div>
             </div>
           </section>
 
-          <section className={`rounded-[22px] border border-white/10 bg-[#0f1520] p-4 shadow-[0_24px_80px_rgba(0,0,0,0.24)] sm:rounded-[30px] sm:p-6 ${mobileTab === "review" ? "block" : "hidden xl:block"}`}>
+          <section className={`min-w-0 overflow-hidden rounded-[22px] border border-white/10 bg-[#0f1520] p-3.5 shadow-[0_24px_80px_rgba(0,0,0,0.24)] sm:rounded-[30px] sm:p-6 ${mobileTab === "review" ? "block" : "hidden xl:block"}`}>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-5">
               <div className="flex items-center gap-3">
                 <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-400/12 text-emerald-200 sm:size-12">
